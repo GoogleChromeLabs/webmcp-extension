@@ -13,6 +13,16 @@ import {
 } from 'react';
 import { formatErrorMessage } from '../services/backendBridge.js';
 import { endChat, getSpotlighting, sendChatTurn } from '../services/chatBridge.js';
+import {
+  clearCodeModeTurnHooks,
+  disposeAllCodeModeSessions,
+  disposeCodeModeSession,
+  executeCodeModeToolCall,
+  getCodeModeToolDecls,
+  prepareCodeModeForTurn,
+  type CodeModeTurnHooks,
+  type TabCodeModeSession,
+} from '../services/codeModeSession.js';
 import { executeTabTool, getTabInfo, requestTabTools, ToolError } from '../services/extensionBridge.js';
 import { tabSessions } from '../services/tabSessionStore.js';
 import { buildToolDecls, decodeToolName } from '../services/toolEncoder.js';
@@ -46,6 +56,8 @@ export interface UseAgentSessionOptions {
   sensitiveActionAlerts?: boolean;
   /** Run the model on the device through the Prompt API instead of the server. */
   onDeviceModel?: boolean;
+  /** Expose WebMCP code mode (`webmcp_api` / `webmcp_execute`) instead of one tool per page tool. */
+  codeMode?: boolean;
   /**
    * The origin of the page the tools belong to, such as `https://example.com`.
    * Permission granted for the rest of the session is remembered against it,
@@ -252,6 +264,19 @@ export function useAgentSession(
     onDeviceModelRef.current = next;
   }, [options?.onDeviceModel]);
 
+  const codeModeRef = useRef<boolean>(options?.codeMode ?? false);
+  useEffect(() => {
+    const next = options?.codeMode ?? false;
+    // Switching between classic tool declarations and code mode changes the
+    // tool contract, so every tab starts a fresh chat.
+    if (codeModeRef.current !== next) {
+      for (const tabId of tabSessions.tabIds()) {
+        tabSessions.resetChat(tabId, { onDevice: onDeviceModelRef.current });
+      }
+    }
+    codeModeRef.current = next;
+  }, [options?.codeMode]);
+
   // Read when a tool is about to run rather than when the turn started, so a
   // call that follows a navigation is judged against the page it lands on.
   const originRef = useRef<string>(options?.origin ?? '');
@@ -274,6 +299,7 @@ export function useAgentSession(
         tabSessions.update(tabId, { pendingPermission: null, pendingCheckpoint: null, busy: false });
       }
       clearSessionToolPermissions();
+      disposeAllCodeModeSessions();
     };
   }, []);
 
@@ -515,8 +541,33 @@ export function useAgentSession(
       }
     };
 
+    const useCodeMode = codeModeRef.current;
+    let codeModeSession: TabCodeModeSession | null = null;
+    let codeModeHooks: CodeModeTurnHooks | null = null;
+
+    const currentToolDecls = () =>
+      useCodeMode ? getCodeModeToolDecls(codeModeSession) : buildToolDecls(toolsView.current);
+
     try {
-      const toolDecls = buildToolDecls(toolsView.current);
+      if (useCodeMode) {
+        codeModeHooks = {
+          tabId,
+          signal,
+          turnOrigin: currentOrigin(),
+          onDevice: onDeviceModelRef.current,
+          getSensitiveActionAlerts: () => sensitiveActionAlertsRef.current,
+          logActivity,
+          completeActivity,
+          askPermission: (promptSignal, prompt) => askToolPermission(tabId, promptSignal, prompt),
+          onToolAttempted: () => {
+            attemptedCalls++;
+          },
+        };
+        codeModeSession = await prepareCodeModeForTurn(turnTabId, codeModeHooks);
+        if (signal.aborted) return;
+      }
+
+      const toolDecls = currentToolDecls();
       let currentResult: ChatTurnResponse = await sendChatTurn(
         {
           message: textToSend,
@@ -576,7 +627,7 @@ export function useAgentSession(
                         'Calls refused before dispatch and pending calls are excluded. Some attempts may have failed before execution. Do not call any more tools. Give a short summary of what you completed and what remains, based on the tool results.',
                     })
                   ),
-                  tools: buildToolDecls(toolsView.current),
+                  tools: currentToolDecls(),
                   chatId: internals.chatId,
                 },
                 { signal, onDevice: onDeviceModelRef.current, onText, stopOnToolCall: true }
@@ -598,19 +649,29 @@ export function useAgentSession(
         const toolResponses: ToolResponse[] = [];
         for (const call of currentResult.functionCalls) {
           if (signal.aborted) break;
-          const response = await runToolCall(call);
+          const response = useCodeMode
+            ? await executeCodeModeToolCall(codeModeSession, call, codeModeHooks!).then((res) =>
+                res ? toolResponse(call, res) : null
+              )
+            : await runToolCall(call);
           if (response) toolResponses.push(response);
         }
 
         if (signal.aborted) break;
 
-        await waitForToolsToSettle(toolsView, {
-          requestTools: () => requestTabTools(turnTabId),
-          signal,
-        });
-        if (signal.aborted) break;
+        if (useCodeMode) {
+          // CodeMode.execute() already settled ChromeTabSource; refresh the side
+          // panel's attached-tab tool list in the background after any navigation.
+          void requestTabTools(turnTabId).catch(() => {});
+        } else {
+          await waitForToolsToSettle(toolsView, {
+            requestTools: () => requestTabTools(turnTabId),
+            signal,
+          });
+          if (signal.aborted) break;
+        }
 
-        const updatedTools = buildToolDecls(toolsView.current);
+        const updatedTools = currentToolDecls();
 
         try {
           currentResult = await sendChatTurn(
@@ -679,8 +740,10 @@ export function useAgentSession(
       if (internals.chatId && !atLimit) {
         endChat(internals.chatId, { onDevice: onDeviceModelRef.current });
         internals.chatId = undefined;
+        if (useCodeMode) disposeCodeModeSession(tabId);
       }
     } finally {
+      if (codeModeHooks) clearCodeModeTurnHooks(tabId, codeModeHooks);
       if (!signal.aborted) {
         tabSessions.update(tabId, { pendingPermission: null, pendingCheckpoint: null, busy: false });
         if (internals.abortController === abortController) {

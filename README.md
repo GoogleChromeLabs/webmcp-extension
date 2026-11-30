@@ -14,6 +14,7 @@ how WebMCP tools work on your site.
 
 - **Finds tools on the page.** Reads `document.modelContext.getTools()` and listens for `ontoolchange`, in the top page and in same-origin and cross-origin iframes. Tools that appear during a conversation (for example after a navigation) are picked up before the next model turn. A cross-origin iframe's tools only show up if the page embeds it with `allow="tools"` and the iframe registers them with `exposedTo` set to the page's origin.
 - **Chats with a model that can call those tools.** The side panel sends your prompt to a model. When the model calls a tool, the side panel asks for permission if needed, runs the tool on the page and sends the result back.
+- **Optional code mode** (`@swissspidy/webmcp-codemode`). Instead of calling page tools one at a time, the model writes sandboxed JavaScript (`webmcp_execute`) against TypeScript declarations of the current page's tools (`webmcp_api`). Scripts run in a dedicated V8 worker inside a manifest sandbox page and survive cross-document navigations.
 - **Two backends:**
   - **Local server** (default): a small Node.js server that talks to Google, OpenAI, Anthropic or Ollama through the [AI SDK](https://ai-sdk.dev). API keys stay on the local server.
   - **On-device model**: runs in the browser through the [Prompt API](https://developer.mozilla.org/docs/Web/API/Prompt_API). No server and no API key, and page data stays on your device. It requires `chrome://flags/#prompt-api-tool-use` to be enabled.
@@ -146,7 +147,28 @@ Turn it on in **Settings → Model → On-device model**. Tool calling also need
 a progress bar in the side panel. Its context is small, so a meter in the chat
 shows how full it is, and long chats are summarized to make room.
 
-<img src="docs/screenshots/settings.png" width="270" alt="The Settings screen with the Sensitive action alerts and On-device model switches">
+### Using code mode
+
+Turn it on in **Settings → Tools → Code mode**. Powered by
+[`@swissspidy/webmcp-codemode`](https://github.com/swissspidy/playwright-webmcp/tree/main/packages/codemode),
+code mode exposes two tools (`webmcp_api` and `webmcp_execute`) instead of one
+tool per page tool. The model writes JavaScript that calls `tools.<name>(args)`
+and `browser` helpers inside a dedicated worker in the extension's manifest
+sandbox (`sandbox.html`, with a null origin, no extension APIs, and
+`connect-src 'none'`).
+
+The same trust boundaries still apply inside scripts:
+
+- Write and consequential tool calls pause the running script to ask for
+  permission (serialized if a script uses `Promise.all`).
+- `browser.goto()` is limited to the origin the tab started on.
+- `outputSchema` checks run on every tool invocation, and if a script calls any
+  tool marked `untrustedContentHint: true`, its formatted output is spotlighted
+  before the model sees it.
+- Code mode drives top-frame tools through `chromeTabSource`; turn it off to
+  call tools registered inside iframes.
+
+<img src="docs/screenshots/settings.png" width="270" alt="The Settings screen with the Sensitive action alerts, Code mode, and On-device model switches">
 
 ---
 
@@ -251,6 +273,8 @@ webmcp-extension/
 │   ├── background.ts  # Service worker: tab tracking, tool count badge
 │   ├── content.ts     # Content script: talks to document.modelContext on the page
 │   ├── frameOrigins.ts # Lists the origins of a tab's frames
+│   ├── sandbox.html   # Manifest sandbox page for code mode scripts
+│   ├── sandbox.ts     # Sandbox frame host (@swissspidy/webmcp-codemode/sandbox-frame)
 │   └── sidepanel/     # React side panel
 │       ├── index.html
 │       ├── index.tsx

@@ -1323,6 +1323,7 @@ main {
    ========================================================================== */
 .settings-view {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -1334,6 +1335,8 @@ main {
   border-radius: 16px;
   padding: 20px;
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;

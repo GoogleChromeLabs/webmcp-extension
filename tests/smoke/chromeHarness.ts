@@ -11,7 +11,12 @@ import { execFileSync } from 'node:child_process';
 import esbuild from 'esbuild';
 import puppeteer, { type Browser, type Page } from 'puppeteer-core';
 import { copyStaticFiles, createBuildOptions } from '../../scripts/buildConfig.ts';
-import { startSmokeServer, type SmokeServer, TEST_PAGE_TOOL_COUNT } from './smokeServer.js';
+import {
+  CODEMODE_SHOP_TOOL_COUNT,
+  startSmokeServer,
+  type SmokeServer,
+  TEST_PAGE_TOOL_COUNT,
+} from './smokeServer.js';
 import { dismissConsentScreen, waitForAttachedTabTools } from './sidePanelHelpers.js';
 
 function findProjectRoot(startDir = import.meta.dirname): string {
@@ -190,6 +195,7 @@ const TEST_PAGES = {
   '/test-page': { toolFramePath: '/test-page', toolCount: TEST_PAGE_TOOL_COUNT },
   '/frame-host': { toolFramePath: '/frame-tool', toolCount: 1 },
   '/long-description': { toolFramePath: '/long-description', toolCount: 1 },
+  '/codemode-shop': { toolFramePath: '/codemode-shop', toolCount: CODEMODE_SHOP_TOOL_COUNT },
 } as const;
 
 export type TestPagePath = keyof typeof TEST_PAGES;

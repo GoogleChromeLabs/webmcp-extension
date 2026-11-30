@@ -47,6 +47,7 @@ export const SELECTORS = {
   settingsButton: 'button[aria-label="Settings"]',
   closeSettingsButton: 'button[aria-label="Close settings"]',
   sensitiveAlertsSwitch: '[role="switch"][aria-label="Sensitive action alerts"]',
+  codeModeSwitch: '[role="switch"][aria-label="Code mode"]',
   newChatButton: 'button[aria-label="Start new chat"]',
 } as const;
 
