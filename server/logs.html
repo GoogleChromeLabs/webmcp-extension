@@ -151,6 +151,68 @@
       color: #c5221f;
     }
 
+    .metric-badge {
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-weight: 600;
+      font-size: 11px;
+      background: #f1f5f9;
+      color: #334155;
+    }
+
+    .metric-badge.code {
+      background: #d3e3fd;
+      color: #0842a0;
+    }
+
+    .metric-badge.classic {
+      background: #f1f3f4;
+      color: #444746;
+    }
+
+    .summary-panel {
+      background: #ffffff;
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+
+    .summary-panel__title {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    .summary-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+    }
+
+    .summary-table th,
+    .summary-table td {
+      text-align: left;
+      padding: 5px 8px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .summary-table th {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .summary-table tr:last-child td {
+      border-bottom: none;
+    }
+
     .log-details {
       padding: 12px 14px;
       border-top: 1px solid var(--border);
@@ -205,6 +267,23 @@
       <input type="checkbox" id="autoScroll" checked /> Auto-scroll
     </label>
   </div>
+  <section id="chatSummary" class="summary-panel" aria-label="Chat metrics summary">
+    <div class="summary-panel__title">Chat Metrics (compare Classic vs Code mode runs)</div>
+    <table class="summary-table">
+      <thead>
+        <tr>
+          <th>Chat</th>
+          <th>Mode</th>
+          <th>Model</th>
+          <th>Turns</th>
+          <th>Tool Calls (model / page)</th>
+          <th>Tokens (in / out / total)</th>
+          <th>Duration</th>
+        </tr>
+      </thead>
+      <tbody id="chatSummaryBody"></tbody>
+    </table>
+  </section>
   <div id="logsContainer" class="logs-container">
     <div id="authError" class="empty-state" style="display: none;">
       <h3 style="margin: 0 0 6px;">🔒 Not authorized</h3>
@@ -236,14 +315,60 @@
       } catch { return String(isoString); }
     }
 
+    function formatNumber(value) {
+      return typeof value === 'number' && Number.isFinite(value)
+        ? value.toLocaleString('en-US')
+        : '—';
+    }
+
+    function formatDuration(ms) {
+      const value = typeof ms === 'number' && Number.isFinite(ms) ? ms : 0;
+      return value >= 1000 ? (value / 1000).toFixed(2) + 's' : value + 'ms';
+    }
+
+    function formatTurnUsage(usage) {
+      if (!usage || typeof usage !== 'object') return null;
+      const hasInOut = typeof usage.inputTokens === 'number' && typeof usage.outputTokens === 'number';
+      if (hasInOut) {
+        const total = typeof usage.totalTokens === 'number'
+          ? usage.totalTokens
+          : usage.inputTokens + usage.outputTokens;
+        return `${formatNumber(usage.inputTokens)} in · ${formatNumber(usage.outputTokens)} out (${formatNumber(total)} tok)`;
+      }
+      if (typeof usage.totalTokens === 'number') {
+        return `${formatNumber(usage.totalTokens)} tok`;
+      }
+      return null;
+    }
+
+    function formatTurnCalls(metrics) {
+      if (!metrics || typeof metrics !== 'object') return null;
+      const parts = [];
+      if (typeof metrics.pageToolCalls === 'number' && metrics.pageToolCalls > 0) {
+        parts.push(`${metrics.pageToolCalls} page`);
+      }
+      if (typeof metrics.modelToolCalls === 'number' && metrics.modelToolCalls > 0) {
+        parts.push(`${metrics.modelToolCalls} model`);
+      }
+      return parts.length > 0 ? parts.join(' · ') : null;
+    }
+
+    function modeBadge(mode) {
+      if (mode === 'code') return el('span', { className: 'metric-badge code', text: 'CODE' });
+      if (mode === 'classic') return el('span', { className: 'metric-badge classic', text: 'CLASSIC' });
+      if (mode === 'mixed') return el('span', { className: 'metric-badge', text: 'MIXED' });
+      return el('span', { className: 'metric-badge', text: 'NO TOOLS' });
+    }
+
     /**
      * Creates an element with optional class, inline style and text content.
      * Text is always assigned via textContent, never parsed as HTML.
      */
-    function el(tag, { className, style, text } = {}) {
+    function el(tag, { className, style, text, title } = {}) {
       const node = document.createElement(tag);
       if (className) node.className = className;
       if (style) node.setAttribute('style', style);
+      if (title) node.title = String(title);
       if (text !== undefined) node.textContent = String(text);
       return node;
     }
@@ -279,6 +404,7 @@
       const statusCode = log.statusCode || 200;
       const durationMs = log.durationMs !== undefined ? log.durationMs : 0;
       const isSuccess = statusCode >= 200 && statusCode < 300;
+      const metrics = log.metrics && typeof log.metrics === 'object' ? log.metrics : null;
 
       const card = el('div', { className: 'log-card' });
       if (expandedIds.has(log.id)) card.classList.add('expanded');
@@ -300,8 +426,19 @@
       }));
       left.appendChild(el('span', { className: 'method-badge ' + method.toLowerCase(), text: method }));
       left.appendChild(el('span', { style: 'font-weight: 600;', text: path }));
+      if (metrics && (metrics.mode === 'code' || metrics.mode === 'classic')) {
+        left.appendChild(modeBadge(metrics.mode));
+      }
 
-      const right = el('div', { style: 'display: flex; align-items: center; gap: 10px;' });
+      const right = el('div', { style: 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end;' });
+      const callSummary = formatTurnCalls(metrics);
+      if (callSummary) {
+        right.appendChild(el('span', { className: 'metric-badge', text: callSummary }));
+      }
+      const usageSummary = formatTurnUsage(metrics?.usage);
+      if (usageSummary) {
+        right.appendChild(el('span', { className: 'metric-badge', text: usageSummary }));
+      }
       right.appendChild(el('span', {
         className: 'status-badge ' + (isSuccess ? 'ok' : 'err'),
         text: statusCode,
@@ -320,6 +457,9 @@
           text: 'Error: ' + log.error,
         }));
       }
+      if (metrics) {
+        details.appendChild(payloadSection('Metrics', metrics));
+      }
       if (log.requestPayload !== undefined && log.requestPayload !== null) {
         details.appendChild(payloadSection('Request Payload', log.requestPayload));
       }
@@ -331,6 +471,80 @@
       return card;
     }
 
+    function renderChatSummary() {
+      const panel = document.getElementById('chatSummary');
+      const tbody = document.getElementById('chatSummaryBody');
+      tbody.replaceChildren();
+
+      const chats = new Map();
+      for (const log of logs) {
+        if (!log || log.path !== '/api/chat' || !log.chatId || !log.metrics) continue;
+        let row = chats.get(log.chatId);
+        if (!row) {
+          row = {
+            chatId: String(log.chatId),
+            modes: new Set(),
+            model: log.model ? String(log.model) : '—',
+            turns: 0,
+            modelToolCalls: 0,
+            pageToolCalls: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            totalTokens: 0,
+            cachedInputTokens: 0,
+            hasUsage: false,
+            durationMs: 0,
+          };
+          chats.set(log.chatId, row);
+        }
+        row.turns += 1;
+        if (log.model) row.model = String(log.model);
+        if (log.metrics.mode === 'code' || log.metrics.mode === 'classic') {
+          row.modes.add(log.metrics.mode);
+        }
+        row.modelToolCalls += Number(log.metrics.modelToolCalls || 0);
+        row.pageToolCalls += Number(log.metrics.pageToolCalls || 0);
+        row.durationMs += Number(log.durationMs || 0);
+        const u = log.metrics.usage;
+        if (u && typeof u === 'object') {
+          row.hasUsage = true;
+          row.inputTokens += Number(u.inputTokens || 0);
+          row.outputTokens += Number(u.outputTokens || 0);
+          row.totalTokens += Number(
+            u.totalTokens !== undefined ? u.totalTokens : Number(u.inputTokens || 0) + Number(u.outputTokens || 0)
+          );
+          row.cachedInputTokens += Number(u.cachedInputTokens || 0);
+        }
+      }
+
+      if (chats.size === 0) {
+        panel.style.display = 'none';
+        return;
+      }
+
+      panel.style.display = 'flex';
+      const fragment = document.createDocumentFragment();
+      for (const row of [...chats.values()].reverse()) {
+        const mode = row.modes.size > 1 ? 'mixed' : row.modes.size === 1 ? [...row.modes][0] : 'none';
+        const tr = el('tr');
+        tr.appendChild(el('td', { text: row.chatId.slice(0, 8), title: row.chatId }));
+        const modeTd = el('td');
+        modeTd.appendChild(modeBadge(mode));
+        tr.appendChild(modeTd);
+        tr.appendChild(el('td', { text: row.model }));
+        tr.appendChild(el('td', { text: row.turns }));
+        tr.appendChild(el('td', { text: `${row.modelToolCalls} / ${row.pageToolCalls}` }));
+        const tokenText = row.hasUsage
+          ? `${formatNumber(row.inputTokens)} / ${formatNumber(row.outputTokens)} / ${formatNumber(row.totalTokens)}` +
+            (row.cachedInputTokens > 0 ? ` (${formatNumber(row.cachedInputTokens)} cached)` : '')
+          : '—';
+        tr.appendChild(el('td', { text: tokenText }));
+        tr.appendChild(el('td', { text: formatDuration(row.durationMs) }));
+        fragment.appendChild(tr);
+      }
+      tbody.appendChild(fragment);
+    }
+
     function renderLogs() {
       const container = document.getElementById('logsContainer');
       const logsList = document.getElementById('logsList');
@@ -338,6 +552,7 @@
       const counter = document.getElementById('logCounter');
 
       counter.textContent = logs.length + ' entries recorded';
+      renderChatSummary();
 
       logsList.replaceChildren();
 

@@ -4,6 +4,7 @@
  */
 
 import { endChat } from './chatBridge.js';
+import { disposeCodeModeSession } from './codeModeSession.js';
 import { clearSessionToolPermissions } from './toolPermissions.js';
 import {
   type ActivityEntry,
@@ -169,6 +170,7 @@ class TabSessionStore {
       internals.turnLogs = [];
     }
     clearSessionToolPermissions(tabId);
+    disposeCodeModeSession(tabId);
     this.update(tabId, {
       userPrompt: '',
       messages: [],
@@ -192,6 +194,7 @@ class TabSessionStore {
       if (internals.chatId) endChat(internals.chatId, options);
     }
     clearSessionToolPermissions(tabId);
+    disposeCodeModeSession(tabId);
     const existed = this.states.delete(tabId);
     this.internals.delete(tabId);
     if (existed) this.emit();

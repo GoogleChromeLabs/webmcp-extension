@@ -4,7 +4,7 @@
  */
 
 import { useId } from 'react';
-import { CloseIcon, DeviceIcon, ShieldIcon } from '../components/Icons.js';
+import { CloseIcon, CodeIcon, DeviceIcon, ShieldIcon } from '../components/Icons.js';
 import { Switch } from '../components/Switch.js';
 
 export interface SettingsScreenProps {
@@ -13,14 +13,17 @@ export interface SettingsScreenProps {
   onDeviceModel: boolean;
   onToggleOnDeviceModel: () => void;
   onDeviceModelSupported: boolean;
-  /** A response is being generated, which the model must not change under. */
+  /** Run WebMCP tools through sandboxed JavaScript scripts instead of one call at a time. */
+  codeMode?: boolean;
+  onToggleCodeMode?: () => void;
+  /** A response is being generated, which the model and execution mode must not change under. */
   responseInProgress?: boolean;
   onClose: () => void;
 }
 
 /**
  * SettingsScreen Component
- * Presents settings options, currently featuring the Sensitive action alerts permission toggle.
+ * Presents settings options for permissions, execution mode, and model selection.
  */
 export function SettingsScreen({
   sensitiveActionAlerts,
@@ -28,12 +31,16 @@ export function SettingsScreen({
   onDeviceModel,
   onToggleOnDeviceModel,
   onDeviceModelSupported,
+  codeMode = false,
+  onToggleCodeMode = () => {},
   responseInProgress = false,
   onClose,
 }: SettingsScreenProps) {
   const alertsDescId = useId();
   const modelDescId = useId();
   const modelLockedId = useId();
+  const codeModeDescId = useId();
+  const codeModeLockedId = useId();
   const modelLocked = onDeviceModelSupported && responseInProgress;
 
   return (
@@ -73,6 +80,37 @@ export function SettingsScreen({
                 onChange={onToggleSensitiveActionAlerts}
                 aria-label="Sensitive action alerts"
                 aria-describedby={alertsDescId}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Tools Section */}
+        <div className="settings-section">
+          <h2 className="settings-section__title">Tools</h2>
+
+          <div className="settings-item">
+            <div className="settings-item__icon">
+              <CodeIcon size={24} color="var(--color-on-surface-variant)" />
+            </div>
+            <div className="settings-item__content">
+              <span className="settings-item__title">Code mode</span>
+              <p id={codeModeDescId} className="settings-item__desc">
+                Let the model run sandboxed JavaScript to chain page tool calls across navigations.
+              </p>
+              {responseInProgress && (
+                <p id={codeModeLockedId} className="settings-item__desc">
+                  Can be changed once the current response has finished.
+                </p>
+              )}
+            </div>
+            <div className="settings-item__control">
+              <Switch
+                checked={codeMode}
+                onChange={onToggleCodeMode}
+                disabled={responseInProgress}
+                aria-label="Code mode"
+                aria-describedby={responseInProgress ? `${codeModeDescId} ${codeModeLockedId}` : codeModeDescId}
               />
             </div>
           </div>

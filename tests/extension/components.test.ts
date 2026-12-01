@@ -269,8 +269,31 @@ test('SettingsScreen renders header, permissions section, sensitive action alert
   assert.ok(html.includes('Permissions'));
   assert.ok(html.includes('Sensitive action alerts'));
   assert.ok(html.includes('Get a prompt before tools make changes to your data or accounts'));
+  assert.ok(html.includes('Tools'));
+  assert.ok(html.includes('Code mode'));
+  assert.ok(html.includes('aria-label="Code mode"'));
   assert.ok(html.includes('aria-label="Close settings"'));
   assert.ok(html.includes('cdds-switch--checked'));
+});
+
+test('SettingsScreen reflects Code mode state and locks it while a response is in progress', () => {
+  const enabledHtml = renderToString(
+    React.createElement(SettingsScreen, {
+      sensitiveActionAlerts: false,
+      onToggleSensitiveActionAlerts: () => { },
+      onDeviceModel: false,
+      onToggleOnDeviceModel: () => { },
+      onDeviceModelSupported: false,
+      codeMode: true,
+      onToggleCodeMode: () => { },
+      responseInProgress: true,
+      onClose: () => { },
+    })
+  );
+
+  assert.match(enabledHtml, /aria-checked="true"[^>]*aria-label="Code mode"|aria-label="Code mode"[^>]*aria-checked="true"/);
+  assert.ok(enabledHtml.includes('Can be changed once the current response has finished.'));
+  assert.match(enabledHtml, /aria-label="Code mode"[^>]*aria-disabled="true"/);
 });
 
 test('AllowToolPermissionCard renders shield icon, title, tool details, and allow/deny buttons', () => {

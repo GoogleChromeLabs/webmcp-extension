@@ -53,6 +53,14 @@ export function App() {
     }
   });
 
+  const [codeMode, setCodeMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('codeMode') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
   const [contextUsage, setContextUsage] = useState<ContextUsage | null>(null);
 
   const [showToolsDialogue, setShowToolsDialogue] = useState<boolean>(false);
@@ -84,7 +92,7 @@ export function App() {
     handleSendPrompt,
     handleStop,
     handleReset,
-  } = useAgentSession(activeTabId, { sensitiveActionAlerts, onDeviceModel, origin });
+  } = useAgentSession(activeTabId, { sensitiveActionAlerts, onDeviceModel, codeMode, origin });
   // The agent is waiting on the user: to allow a tool, or to keep using tools.
   const waitingOnUser = Boolean(pendingPermission || pendingCheckpoint);
 
@@ -103,6 +111,17 @@ export function App() {
     if (next) {
       void startOnDeviceModelDownload();
     }
+  };
+
+  const handleToggleCodeMode = () => {
+    // Switching between classic tool calls and code mode changes the tool
+    // declarations and starts a fresh chat, so wait until no turn is in flight.
+    if (anyBusy) return;
+    const next = !codeMode;
+    try {
+      localStorage.setItem('codeMode', String(next));
+    } catch {}
+    setCodeMode(next);
   };
 
   const chatStreamEndRef = useRef<HTMLDivElement | null>(null);
@@ -167,6 +186,8 @@ export function App() {
             onDeviceModel={onDeviceModel}
             onToggleOnDeviceModel={handleToggleOnDeviceModel}
             onDeviceModelSupported={onDeviceModelSupported}
+            codeMode={codeMode}
+            onToggleCodeMode={handleToggleCodeMode}
             responseInProgress={anyBusy}
             onClose={() => setShowSettings(false)}
           />

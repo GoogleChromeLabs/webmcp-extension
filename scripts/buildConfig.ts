@@ -17,6 +17,8 @@ import type { BuildOptions } from 'esbuild';
  *   manifest.json, icons/     copied from extension/
  *   background.js             service worker (ES module)
  *   content.js                content script (classic script)
+ *   sandbox.html              copied from extension/ (manifest sandbox page)
+ *   sandbox.js                sandbox frame bundle (ES module)
  *   sidepanel/index.html      copied from extension/sidepanel/
  *   sidepanel/index.js, .css  side panel bundle
  */
@@ -82,6 +84,13 @@ export function createBuildOptions({ rootDir, outDir, authToken, serverUrl, relo
         define: { 'process.env.WEBMCP_RELOAD_URL': JSON.stringify(reloadUrl) },
       }),
     },
+    {
+      entryPoints: [path.join(rootDir, 'extension/sandbox.ts')],
+      bundle: true,
+      format: 'esm',
+      platform: 'browser',
+      outfile: path.join(outDir, 'sandbox.js'),
+    },
     createContentScriptBuildOptions({ rootDir, outDir }),
   ];
 }
@@ -95,6 +104,7 @@ export function staticFiles(rootDir: string, outDir: string): Array<[string, str
   return [
     [path.join(extensionDir, 'manifest.json'), path.join(outDir, 'manifest.json')],
     [path.join(extensionDir, 'icons'), path.join(outDir, 'icons')],
+    [path.join(extensionDir, 'sandbox.html'), path.join(outDir, 'sandbox.html')],
     [path.join(extensionDir, 'sidepanel/index.html'), path.join(outDir, 'sidepanel/index.html')],
   ];
 }
