@@ -229,7 +229,12 @@ Opening it swaps the token for a 12-hour cookie and removes the token from the
 address bar. Without the cookie or the token, the page, `?json=true` and the
 `?stream=true` feed all return `401`.
 
-Set `WEBMCP_LOG_REDACT_BODIES=1` to record only method, path, status and timing.
+The dashboard also shows per-turn and per-chat metrics (mode: `code` vs
+`classic`, model turns, model vs page tool calls, and token usage) so you can
+compare classic and code mode runs side by side.
+
+Set `WEBMCP_LOG_REDACT_BODIES=1` to omit prompts and payloads while keeping
+method, path, status, timing, and metrics.
 
 ---
 

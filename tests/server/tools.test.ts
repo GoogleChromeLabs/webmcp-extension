@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import type { ModelMessage, ToolCallPart } from 'ai';
-import { appendTurnMessages, buildTools, hasPendingToolCalls } from '../../server/tools.ts';
+import { appendTurnMessages, buildTools, buildTurnMetrics, hasPendingToolCalls } from '../../server/tools.ts';
 
 test('buildTools declares the page tools, and leaves them without an execute', () => {
   const tools = buildTools([
@@ -108,4 +108,43 @@ test('checkpoint refusals answer each pending server tool call', () => {
     return [part.toolCallId, part.output.type];
   }),
     [['c2', 'error-text'], ['c3', 'error-text']]);
+});
+
+test('buildTurnMetrics detects mode, counts model and page tool calls, and normalizes usage', () => {
+  const codeTurn = buildTurnMetrics({
+    tools: [{ name: 'webmcp_api' }, { name: 'webmcp_execute' }],
+    functionCalls: [{ name: 'webmcp_execute' }],
+    toolResponses: [
+      { functionResponse: { name: 'webmcp_api', response: { result: 'declare const tools: {};' } } },
+      { functionResponse: { name: 'webmcp_execute', response: { result: 'Result:\n42\n\nTool calls (3):\n- a()\n- b()\n- c()' } } },
+      {
+        functionResponse: {
+          name: 'webmcp_execute',
+          response: { result: Buffer.from('Result:\n1\n\nTool calls (2):\n- x()\n- y()').toString('base64') },
+        },
+      },
+    ],
+    usage: {
+      inputTokens: 1200,
+      outputTokens: 150,
+      totalTokens: undefined,
+      inputTokenDetails: { noCacheTokens: 1000, cacheReadTokens: 200, cacheWriteTokens: undefined },
+      outputTokenDetails: { textTokens: 150, reasoningTokens: 40 },
+    },
+  });
+  assert.deepEqual(codeTurn, {
+    mode: 'code',
+    modelToolCalls: 1,
+    pageToolCalls: 5,
+    usage: { inputTokens: 1200, outputTokens: 150, totalTokens: 1350, cachedInputTokens: 200, reasoningTokens: 40 },
+  });
+
+  const classicTurn = buildTurnMetrics({
+    tools: [{ name: '_0_get_flights' }],
+    functionCalls: [{ name: '_0_get_flights' }, { name: '_0_get_flights' }],
+    toolResponses: [{ functionResponse: { name: '_0_get_flights', response: { result: '{}' } } }],
+    usage: undefined,
+  });
+  assert.deepEqual(classicTurn, { mode: 'classic', modelToolCalls: 2, pageToolCalls: 1 });
+  assert.equal(buildTurnMetrics({ tools: [] }).mode, 'none');
 });

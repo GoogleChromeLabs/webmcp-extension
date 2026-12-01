@@ -4,7 +4,7 @@
  */
 
 import { jsonSchema, tool } from 'ai';
-import type { JSONValue, ModelMessage, ToolCallPart, ToolResultPart, ToolSet } from 'ai';
+import type { JSONValue, LanguageModelUsage, ModelMessage, ToolCallPart, ToolResultPart, ToolSet } from 'ai';
 
 /**
  * A page tool as the side panel declares it (`ToolDeclaration` in
@@ -163,4 +163,98 @@ export function appendTurnMessages(history: ModelMessage[] = [], { message, tool
   }
 
   return settled;
+}
+
+export type ToolExecutionMode = 'code' | 'classic' | 'none';
+
+export interface TurnUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  cachedInputTokens?: number;
+  reasoningTokens?: number;
+}
+
+export interface TurnMetrics {
+  mode: ToolExecutionMode;
+  /** Tool calls requested by the model in this response. */
+  modelToolCalls: number;
+  /** Page tool calls reported back in this request's toolResponses. */
+  pageToolCalls: number;
+  usage?: TurnUsage;
+}
+
+/** Infers whether the turn declared code mode tools, classic page tools, or no tools. */
+export function detectToolMode(toolList: ToolDeclaration[] = []): ToolExecutionMode {
+  if (!Array.isArray(toolList) || toolList.length === 0) return 'none';
+  return toolList.some((t) => t?.name === 'webmcp_execute' || t?.name === 'webmcp_api') ? 'code' : 'classic';
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/** Extracts standard token counts from an AI SDK `LanguageModelUsage` object. */
+export function normalizeUsage(raw?: Partial<LanguageModelUsage> | null): TurnUsage | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const inputTokens = finiteNumber(raw.inputTokens);
+  const outputTokens = finiteNumber(raw.outputTokens);
+  const totalTokens =
+    finiteNumber(raw.totalTokens) ??
+    (inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined);
+  if (inputTokens === undefined && outputTokens === undefined && totalTokens === undefined) return undefined;
+
+  const cachedInputTokens = finiteNumber(raw.inputTokenDetails?.cacheReadTokens);
+  const reasoningTokens = finiteNumber(raw.outputTokenDetails?.reasoningTokens);
+  return {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
+    ...(cachedInputTokens ? { cachedInputTokens } : {}),
+    ...(reasoningTokens ? { reasoningTokens } : {}),
+  };
+}
+
+/**
+ * Counts actual page tool invocations carried in `toolResponses`:
+ * one per classic tool response, zero for `webmcp_api`, and the reported
+ * `Tool calls (N):` count from `webmcp_execute` results (including
+ * Base64-spotlighted responses from untrusted tools).
+ */
+export function countPageToolCalls(toolResponses: ToolResponse[] = []): number {
+  if (!Array.isArray(toolResponses)) return 0;
+  let total = 0;
+  for (const entry of toolResponses) {
+    const fn = entry?.functionResponse;
+    if (!fn?.name) continue;
+    if (fn.name === 'webmcp_api') continue;
+    if (fn.name === 'webmcp_execute') {
+      const raw = fn.response?.result ?? fn.response?.error;
+      if (typeof raw === 'string') {
+        let match = /^Tool calls \((\d+)\):/m.exec(raw);
+        if (!match && raw.length >= 4 && raw.length % 4 === 0 && /^[A-Za-z0-9+/]+=*$/.test(raw)) {
+          match = /^Tool calls \((\d+)\):/m.exec(Buffer.from(raw, 'base64').toString('utf8'));
+        }
+        if (match) total += Number(match[1]);
+      }
+      continue;
+    }
+    total += 1;
+  }
+  return total;
+}
+
+export function buildTurnMetrics(input: {
+  tools?: ToolDeclaration[];
+  toolResponses?: ToolResponse[];
+  functionCalls?: unknown[];
+  usage?: Partial<LanguageModelUsage> | null;
+}): TurnMetrics {
+  const usage = normalizeUsage(input.usage);
+  return {
+    mode: detectToolMode(input.tools),
+    modelToolCalls: Array.isArray(input.functionCalls) ? input.functionCalls.length : 0,
+    pageToolCalls: countPageToolCalls(input.toolResponses),
+    ...(usage ? { usage } : {}),
+  };
 }
