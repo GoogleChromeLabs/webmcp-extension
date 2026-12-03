@@ -1109,7 +1109,7 @@ for (const cancellation of ['toolbar', 'reset'] as const) {
 
 /** One reply of the on-device model: what it says, and the tools it calls. */
 type ModelReply = Array<
-  string | { type: 'tool-call'; value: { callID: string; name: string; arguments: Record<string, unknown> } }
+  string | { type: 'tool-call'; value: { callId: string; name: string; arguments: Record<string, unknown> } }
 >;
 
 /**
@@ -1177,8 +1177,8 @@ test('an on-device checkpoint summary survives a subsequent message and session 
   const browser = installTestChrome();
   const summary = 'One table booked. Another table remains.';
   const model = installOnDeviceModel([
-    [{ type: 'tool-call', value: { callID: 'c1', name: '_0_book_table', arguments: { partySize: 1 } } }],
-    [{ type: 'tool-call', value: { callID: 'c2', name: '_0_book_table', arguments: { partySize: 2 } } }],
+    [{ type: 'tool-call', value: { callId: 'c1', name: '_0_book_table', arguments: { partySize: 1 } } }],
+    [{ type: 'tool-call', value: { callId: 'c2', name: '_0_book_table', arguments: { partySize: 2 } } }],
     [summary],
     ['Another table remains.'],
     ['Hello from tab two.'],
@@ -1224,7 +1224,7 @@ test('on-device checkpoint summary falls back after repeated call without runnin
   resetTabSessions();
   const browser = installTestChrome();
   const call = (id: string, partySize: number): ModelReply => [
-    { type: 'tool-call', value: { callID: id, name: '_0_book_table', arguments: { partySize } } },
+    { type: 'tool-call', value: { callId: id, name: '_0_book_table', arguments: { partySize } } },
   ];
   const model = installOnDeviceModel([
     call('c1', 1),
@@ -1273,8 +1273,8 @@ for (const replacement of ['context retry', 'changed tools', 'changed tools then
     const failedCreation = contextRetry && changedTools ? 3 : 2;
     const model = installOnDeviceModel([
       ['A previous answer.'],
-      [{ type: 'tool-call', value: { callID: 'c1', name: '_0_book_table', arguments: { partySize: 1 } } }],
-      [{ type: 'tool-call', value: { callID: 'c2', name: '_0_book_table', arguments: { partySize: 2 } } }],
+      [{ type: 'tool-call', value: { callId: 'c1', name: '_0_book_table', arguments: { partySize: 1 } } }],
+      [{ type: 'tool-call', value: { callId: 'c2', name: '_0_book_table', arguments: { partySize: 2 } } }],
       ...(contextRetry ? [new DOMException('Context full', 'QuotaExceededError')] : []),
       ['Answer to the new message.'],
     ], failedCreation);
@@ -1319,13 +1319,13 @@ test('when the on-device model reaches the limit first, tool-only history stays 
   const browser = installTestChrome();
   const { max } = DEFAULT_TOOL_ROUND_LIMITS;
   const inventedTool: ModelReply = [
-    { type: 'tool-call', value: { callID: '', name: '_0_invented_tool', arguments: {} } },
+    { type: 'tool-call', value: { callId: '', name: '_0_invented_tool', arguments: {} } },
   ];
   // The model keeps calling a tool that does not exist. The on-device backend
   // turns those calls down by itself, and gives up on the model at the limit.
   const model = installOnDeviceModel([
     ...Array.from({ length: max + 1 }, () => inventedTool),
-    [{ type: 'tool-call', value: { callID: 'c1', name: '_0_book_table', arguments: {} } }],
+    [{ type: 'tool-call', value: { callId: 'c1', name: '_0_book_table', arguments: {} } }],
     ...Array.from({ length: max }, () => inventedTool),
   ]);
   const loggedErrors: unknown[][] = [];

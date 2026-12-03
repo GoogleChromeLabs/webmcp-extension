@@ -109,7 +109,7 @@ export function setOnDeviceModelUi(elements: OnDeviceModelUi = {}): void {
 }
 
 interface ToolCall {
-  callID: string;
+  callId: string;
   name: string;
   arguments: Record<string, unknown>;
 }
@@ -338,10 +338,10 @@ function stripNullish(value: unknown): unknown {
  * text, or an object.
  */
 function toToolResponsePart({ call, outcome }: RoundCall) {
-  const { callID, name } = call;
+  const { callId, name } = call;
   if (!outcome || 'errorMessage' in outcome) {
     const errorMessage = outcome && 'errorMessage' in outcome ? outcome.errorMessage : 'This call was not answered.';
-    return { type: 'tool-response', value: new LanguageModelToolError({ callID, name, errorMessage }) };
+    return { type: 'tool-response', value: new LanguageModelToolError({ callId, name, errorMessage }) };
   }
   const { result } = outcome;
   const item =
@@ -350,7 +350,7 @@ function toToolResponsePart({ call, outcome }: RoundCall) {
       : result == null
         ? { type: 'text' as const, value: '' }
         : { type: 'object' as const, value: stripNullish(result) };
-  return { type: 'tool-response', value: new LanguageModelToolSuccess({ callID, name, result: [item] }) };
+  return { type: 'tool-response', value: new LanguageModelToolSuccess({ callId, name, result: [item] }) };
 }
 
 /**
@@ -503,7 +503,7 @@ async function createSession(
         if (!turn.round.some((roundCall) => roundCall.resolve)) recordRound(turn, turn.round);
         turn.round = [];
       }
-      turn.round.push({ call });
+      turn.round.push({ call: { callId: call.callId, name: call.name, arguments: call.arguments ?? {} } });
       if (turn.stopOnToolCall) {
         turn.handedOut = turn.round;
         turn.next.resolve({ text: turn.text, calls: turn.round });
@@ -681,7 +681,7 @@ async function nextStep(state: OnDeviceSession, turn: Turn): Promise<ChatTurnRes
     // The names are the encoded ones the tools were declared under, so the
     // agent loop decodes the frame the same way it does for the server.
     functionCalls: calls.map(({ call }) => ({
-      id: call.callID,
+      id: call.callId,
       name: call.name,
       args: call.arguments || {},
     })),
@@ -730,8 +730,8 @@ function recordResponses(turn: Turn, toolResponses: NonNullable<ChatTurnRequest[
   const unanswered = [...turn.handedOut];
   for (const { functionResponse } of toolResponses) {
     const index = unanswered.findIndex(({ call }) =>
-      call.callID && functionResponse.id
-        ? call.callID === functionResponse.id
+      call.callId && functionResponse.id
+        ? call.callId === functionResponse.id
         : call.name === functionResponse.name
     );
     if (index === -1) continue;

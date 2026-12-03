@@ -28,7 +28,7 @@ Object.defineProperty(globalThis, 'navigator', {
 });
 
 interface StubCall {
-  callID: string;
+  callId: string;
   name: string;
   arguments: Record<string, unknown>;
 }
@@ -173,7 +173,7 @@ test('feature detection reports what the browser exposes', () => {
 
 test('sendOnDeviceChat declares the page tools and surfaces tool calls', async () => {
   const stub = installPromptApiStub([
-    [{ type: 'tool-call', value: { callID: 'c1', name: '_0_book_table', arguments: { partySize: 2 } } }],
+    [{ type: 'tool-call', value: { callId: 'c1', name: '_0_book_table', arguments: { partySize: 2 } } }],
   ]);
 
   try {
@@ -214,8 +214,8 @@ test('tool responses are answered as tool successes and errors on the same call'
   const stub = installPromptApiStub([
     [
       'Booking. ',
-      { type: 'tool-call', value: { callID: 'c1', name: '_0_book_table', arguments: { partySize: 2 } } },
-      { type: 'tool-call', value: { callID: 'c2', name: '_0_book_table', arguments: { partySize: 4 } } },
+      { type: 'tool-call', value: { callId: 'c1', name: '_0_book_table', arguments: { partySize: 2 } } },
+      { type: 'tool-call', value: { callId: 'c2', name: '_0_book_table', arguments: { partySize: 4 } } },
     ],
     ['Booked ', 'your table.'],
   ]);
@@ -237,7 +237,7 @@ test('tool responses are answered as tool successes and errors on the same call'
     const [message] = stub.inputs[1] as ResponseTurn;
     assert.equal(message.role, 'user');
     assert.deepEqual(
-      message.content.map((part) => [part.type, part.value.callID, part.value.kind]),
+      message.content.map((part) => [part.type, part.value.callId, part.value.kind]),
       [
         ['tool-response', 'c1', 'success'],
         ['tool-response', 'c2', 'error'],
@@ -262,13 +262,13 @@ for (const kind of ['missing arguments', 'mixed batch'] as const) {
   const changeTools = kind === 'mixed batch';
   test(`a checkpoint summary stops at ${kind}${changeTools ? ' after rebuilding for new tools' : ''}`, async () => {
     const calls: StubCall[] = kind === 'missing arguments'
-      ? [{ callID: 'c2', name: '_0_book_table', arguments: {} }]
+      ? [{ callId: 'c2', name: '_0_book_table', arguments: {} }]
       : [
-          { callID: 'c2', name: '_0_invented_tool', arguments: {} },
-          { callID: 'c3', name: '_0_book_table', arguments: { partySize: 6 } },
+          { callId: 'c2', name: '_0_invented_tool', arguments: {} },
+          { callId: 'c3', name: '_0_book_table', arguments: { partySize: 6 } },
         ];
     const stub = installPromptApiStub([
-      [{ type: 'tool-call', value: { callID: 'c1', name: '_0_book_table', arguments: { partySize: 2 } } }],
+      [{ type: 'tool-call', value: { callId: 'c1', name: '_0_book_table', arguments: { partySize: 2 } } }],
       ['I will keep working. ', ...calls.map((value) => ({ type: 'tool-call' as const, value }))],
       ['Answer to the next user message.'],
     ]);
@@ -286,7 +286,7 @@ for (const kind of ['missing arguments', 'mixed batch'] as const) {
         } }],
       }, { onDevice: true, signal: controller.signal, stopOnToolCall: true });
 
-      assert.deepEqual(summary.functionCalls, calls.map((call) => ({ id: call.callID, name: call.name, args: call.arguments })),
+      assert.deepEqual(summary.functionCalls, calls.map((call) => ({ id: call.callId, name: call.name, args: call.arguments })),
         'even invalid and invented calls must reach the fallback instead of being handled internally');
       assert.equal(stub.inputs.length, 2, 'no model round follows the summary tool request');
       assert.equal(controller.signal.aborted, false, 'the caller retains control of toolbar cancellation');
@@ -296,9 +296,9 @@ for (const kind of ['missing arguments', 'mixed batch'] as const) {
       assert.equal(stub.inputs[2], 'What happened?', 'the next prompt is a new user message, not an internal retry');
       const replayed = stub.creates.at(-1)!.initialPrompts as ReplayedPrompt[];
       const parts = replayed.flatMap(({ content }) => Array.isArray(content) ? content : []);
-      const answered = parts.filter((part) => part.type === 'tool-response').map((part) => part.value.callID);
-      const unanswered = parts.filter((part) => part.type === 'tool-call' && !answered.includes(part.value.callID))
-        .map((part) => part.value.callID);
+      const answered = parts.filter((part) => part.type === 'tool-response').map((part) => part.value.callId);
+      const unanswered = parts.filter((part) => part.type === 'tool-call' && !answered.includes(part.value.callId))
+        .map((part) => part.value.callId);
       assert.deepEqual(unanswered, [], 'the next session must not replay unanswered tool calls from the stopped turn');
     } finally {
       uninstallPromptApiStub();
@@ -308,7 +308,7 @@ for (const kind of ['missing arguments', 'mixed batch'] as const) {
 
 test('the text of every step is reported as it is streamed', async () => {
   installPromptApiStub([
-    ['Let me ', 'book. ', { type: 'tool-call', value: { callID: 'c1', name: '_0_book_table', arguments: {} } }],
+    ['Let me ', 'book. ', { type: 'tool-call', value: { callId: 'c1', name: '_0_book_table', arguments: {} } }],
     ['Booked ', 'your table.'],
   ]);
 
@@ -335,7 +335,7 @@ test('the text of every step is reported as it is streamed', async () => {
 
 test('a call the wrapper refuses never reaches the agent loop', async () => {
   const stub = installPromptApiStub([
-    [{ type: 'tool-call', value: { callID: 'c1', name: '_0_invented_tool', arguments: {} } }],
+    [{ type: 'tool-call', value: { callId: 'c1', name: '_0_invented_tool', arguments: {} } }],
     ['There is no such tool.'],
   ]);
   const warn = console.warn;
@@ -368,8 +368,8 @@ function describePrompt({ role, content }: ReplayedPrompt): string {
 
 test('a turn goes on with the new tools when a tool call changes them', async () => {
   const stub = installPromptApiStub([
-    [{ type: 'tool-call', value: { callID: '', name: '_0_returnToHallway', arguments: {} } }],
-    ['Now the third door. ', { type: 'tool-call', value: { callID: '', name: '_0_openDoor3', arguments: {} } }],
+    [{ type: 'tool-call', value: { callId: '', name: '_0_returnToHallway', arguments: {} } }],
+    ['Now the third door. ', { type: 'tool-call', value: { callId: '', name: '_0_openDoor3', arguments: {} } }],
     ['Behind the third door is a magic garden.'],
     ['You are welcome.'],
   ]);
@@ -430,7 +430,7 @@ test('a turn goes on with the new tools when a tool call changes them', async ()
 
 test('a turn whose calls leave the page without tools ends on the session it has', async () => {
   const stub = installPromptApiStub([
-    [{ type: 'tool-call', value: { callID: '', name: '_0_returnToHallway', arguments: {} } }],
+    [{ type: 'tool-call', value: { callId: '', name: '_0_returnToHallway', arguments: {} } }],
     ['You are back in the hallway.'],
     ['Hello.'],
   ]);
@@ -461,8 +461,8 @@ test('a turn whose calls leave the page without tools ends on the session it has
 
 test('a round the wrapper refused is carried over to the new session too', async () => {
   const stub = installPromptApiStub([
-    [{ type: 'tool-call', value: { callID: '', name: '_0_swim', arguments: {} } }],
-    [{ type: 'tool-call', value: { callID: '', name: '_0_returnToHallway', arguments: {} } }],
+    [{ type: 'tool-call', value: { callId: '', name: '_0_swim', arguments: {} } }],
+    [{ type: 'tool-call', value: { callId: '', name: '_0_returnToHallway', arguments: {} } }],
     ['Back in the hallway.'],
   ]);
   const warn = console.warn;
@@ -533,7 +533,7 @@ test('the session is rebuilt with the new tools when the page registers differen
 test('a turn stopped while a tool call is in flight leaves no dangling call behind', async () => {
   const stub = installPromptApiStub([
     ['Booked.'],
-    [{ type: 'tool-call', value: { callID: 'c1', name: '_0_book_table', arguments: {} } }],
+    [{ type: 'tool-call', value: { callId: 'c1', name: '_0_book_table', arguments: {} } }],
     ['Hello again.'],
   ]);
 
@@ -1122,7 +1122,7 @@ const contextFull = () =>
 
 /** Two turns that each read a large tool result, which the context holds on to. */
 const REPORT_TURNS: Array<StubTurn | null> = [
-  [{ type: 'tool-call', value: { callID: '', name: '_0_book_table', arguments: { partySize: 2 } } }],
+  [{ type: 'tool-call', value: { callId: '', name: '_0_book_table', arguments: { partySize: 2 } } }],
   ['Q1 sold 1111 units.'],
 ];
 
@@ -1155,7 +1155,7 @@ test('a message that no longer fits is retried without the earlier tool results'
 test('a turn whose tool results no longer fit goes on without the earlier ones', async () => {
   const stub = installPromptApiStub([
     ...REPORT_TURNS,
-    [{ type: 'tool-call', value: { callID: '', name: '_0_book_table', arguments: { partySize: 4 } } }],
+    [{ type: 'tool-call', value: { callId: '', name: '_0_book_table', arguments: { partySize: 4 } } }],
     ['Q2 sold 2222 units.'],
   ]);
   // The answer to the second report is what does not fit.
@@ -1215,7 +1215,7 @@ test('a failure a fresh session cannot fix is reported without retrying', async 
 
 test('a failure while answering tool calls is reported rather than replayed', async () => {
   installPromptApiStub([
-    [{ type: 'tool-call', value: { callID: 'c1', name: '_0_book_table', arguments: {} } }],
+    [{ type: 'tool-call', value: { callId: 'c1', name: '_0_book_table', arguments: {} } }],
   ]);
   failTurns((turn) => turn > 1);
 
@@ -1237,8 +1237,8 @@ test('a failure while answering tool calls is reported rather than replayed', as
 
 test('the on-device model stops at the same limit as the agent loop', async () => {
   const { max } = DEFAULT_TOOL_ROUND_LIMITS;
-  const askForTable = (callID: string, partySize: number): StubTurn => [
-    { type: 'tool-call', value: { callID, name: '_0_book_table', arguments: { partySize } } },
+  const askForTable = (callId: string, partySize: number): StubTurn => [
+    { type: 'tool-call', value: { callId, name: '_0_book_table', arguments: { partySize } } },
   ];
   // Round 2 repeats round 1 word for word, as repeated moves in a maze would.
   // The wrapper turns it down by itself, so the agent loop never sees it, but
@@ -1251,10 +1251,10 @@ test('the on-device model stops at the same limit as the agent loop', async () =
 
   try {
     const tools = buildToolDecls([BOOK_TOOL]);
-    const answer = (callID: string) =>
+    const answer = (callId: string) =>
       sendOnDeviceChat({
         tools,
-        toolResponses: [{ functionResponse: { id: callID, name: '_0_book_table', response: { result: 'booked' } } }],
+        toolResponses: [{ functionResponse: { id: callId, name: '_0_book_table', response: { result: 'booked' } } }],
       });
     let reply = await sendOnDeviceChat({ message: 'Book as many tables as you can', tools });
     for (let round = 1; round < max - 1; round++) {
@@ -1283,7 +1283,7 @@ for (const [when, otherTabInBetween] of [
   test(`a turn the on-device model gave up on is left out of the chat ${when}`, async () => {
     const { max } = DEFAULT_TOOL_ROUND_LIMITS;
     const inventedTool: StubTurn = [
-      { type: 'tool-call', value: { callID: '', name: '_0_invented_tool', arguments: {} } },
+      { type: 'tool-call', value: { callId: '', name: '_0_invented_tool', arguments: {} } },
     ];
     const stub = installPromptApiStub([
       ['Booked.'],
