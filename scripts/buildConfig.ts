@@ -5,12 +5,13 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import type { BuildOptions } from 'esbuild';
+import esbuild, { type BuildOptions } from 'esbuild';
+import type { DotEnv } from '../server/security.ts';
 
 /**
- * How the extension is built. Shared by `scripts/build.ts` and the Chrome
- * smoke test harness, so the extension the smoke tests load is built exactly
- * the way a release is.
+ * How the extension is built. Shared by `scripts/build.ts`,
+ * `scripts/package.ts`, and the Chrome smoke test harness, so packaged and
+ * smoke-tested extensions are built identically to `npm run build`.
  *
  * Output layout (`outDir`):
  *
@@ -42,6 +43,42 @@ export interface ExtensionBuildConfig extends ContentScriptBuildConfig {
 }
 
 /**
+ * Trims surrounding whitespace and removes trailing slashes from a server base
+ * URL so `/api/...` paths join without double slashes.
+ */
+export function normalizeServerUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '');
+}
+
+/**
+ * Resolves the companion server base URL for an extension build.
+ *
+ * Reads `WEBMCP_SERVER_URL` from `processEnv` (winning over `.env`) when set,
+ * falling back to `http://localhost:${PORT || '3000'}`, with trailing slashes
+ * stripped.
+ */
+export function resolveServerUrl(
+  env: DotEnv,
+  processEnv: NodeJS.ProcessEnv = process.env
+): string {
+  const read = (name: string): string | null => {
+    for (const raw of [processEnv[name], env[name]]) {
+      if (typeof raw === 'string' && raw.trim()) return raw.trim();
+    }
+    return null;
+  };
+
+  const configured = read('WEBMCP_SERVER_URL');
+  if (configured) {
+    const normalized = normalizeServerUrl(configured);
+    if (normalized) return normalized;
+  }
+
+  const port = read('PORT') || '3000';
+  return `http://localhost:${port}`;
+}
+
+/**
  * The esbuild options for the content script. Content scripts cannot be ES
  * modules, so it is bundled as a classic script (IIFE).
  */
@@ -58,6 +95,7 @@ export function createContentScriptBuildOptions({ rootDir, outDir }: ContentScri
  * The esbuild options for every bundle of the extension.
  */
 export function createBuildOptions({ rootDir, outDir, authToken, serverUrl, reloadUrl }: ExtensionBuildConfig): BuildOptions[] {
+  const normalizedServerUrl = normalizeServerUrl(serverUrl);
   return [
     {
       entryPoints: [path.join(rootDir, 'extension/sidepanel/index.tsx')],
@@ -68,7 +106,7 @@ export function createBuildOptions({ rootDir, outDir, authToken, serverUrl, relo
       outfile: path.join(outDir, 'sidepanel/index.js'),
       define: {
         'process.env.WEBMCP_AUTH_TOKEN': JSON.stringify(authToken),
-        'process.env.WEBMCP_SERVER_URL': JSON.stringify(serverUrl),
+        'process.env.WEBMCP_SERVER_URL': JSON.stringify(normalizedServerUrl),
       },
       ...(reloadUrl && { inject: [path.join(rootDir, 'extension/sidepanel/devBuildErrors.ts')] }),
     },
@@ -106,4 +144,20 @@ export function copyStaticFiles(rootDir: string, outDir: string): void {
   for (const [source, destination] of staticFiles(rootDir, outDir)) {
     fs.cpSync(source, destination, { recursive: true });
   }
+}
+
+/**
+ * Performs a clean one-shot extension build into `outDir`.
+ */
+export async function buildExtension({
+  rootDir,
+  outDir,
+  authToken,
+  serverUrl,
+}: Omit<ExtensionBuildConfig, 'reloadUrl'>): Promise<void> {
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(outDir, { recursive: true });
+  copyStaticFiles(rootDir, outDir);
+  const buildOptions = createBuildOptions({ rootDir, outDir, authToken, serverUrl });
+  await Promise.all(buildOptions.map((options) => esbuild.build(options)));
 }

@@ -15,8 +15,8 @@ const testsDir = path.join(rootDir, 'tests');
 const outputDir = path.join(rootDir, 'dist', 'tests');
 const suite = process.argv[2] ?? 'all';
 const directoriesBySuite: Record<string, string[]> = {
-  all: ['extension', 'server', 'smoke'],
-  unit: ['extension', 'server'],
+  all: ['extension', 'scripts', 'server', 'smoke'],
+  unit: ['extension', 'scripts', 'server'],
   smoke: ['smoke'],
 };
 const directories = directoriesBySuite[suite];
