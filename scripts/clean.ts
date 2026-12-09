@@ -8,6 +8,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-const outputDir = path.resolve(scriptDir, '..', 'dist');
+const rootDir = path.resolve(scriptDir, '..');
 
-fs.rmSync(outputDir, { recursive: true, force: true });
+for (const dir of ['dist', 'dist-zip']) {
+  fs.rmSync(path.join(rootDir, dir), { recursive: true, force: true });
+}
