@@ -15,7 +15,7 @@ how WebMCP tools work on your site.
 - **Finds tools on the page.** Reads `document.modelContext.getTools()` and listens for `ontoolchange`, in the top page and in same-origin and cross-origin iframes. Tools that appear during a conversation (for example after a navigation) are picked up before the next model turn. A cross-origin iframe's tools only show up if the page embeds it with `allow="tools"` and the iframe registers them with `exposedTo` set to the page's origin.
 - **Chats with a model that can call those tools.** The side panel sends your prompt to a model. When the model calls a tool, the side panel asks for permission if needed, runs the tool on the page and sends the result back.
 - **Two backends:**
-  - **Local server** (default): a small Node.js server that talks to Google, OpenAI, Anthropic or Ollama through the [AI SDK](https://ai-sdk.dev). API keys stay on the local server.
+  - **Local server** (default): a small Node.js server that talks to Google, Vertex AI, OpenAI, Anthropic or Ollama through the [AI SDK](https://ai-sdk.dev). API keys stay on the local server.
   - **On-device model**: runs in the browser through the [Prompt API](https://developer.mozilla.org/docs/Web/API/Prompt_API). No server and no API key, and page data stays on your device. It requires `chrome://flags/#prompt-api-tool-use` to be enabled.
 - **Streams replies** as they are written, on both backends.
 - **One conversation per tab.** Each tab has its own chat and permission prompts. Switching tabs switches chats, and closing a tab ends its chat.
@@ -156,6 +156,7 @@ shows how full it is, and long chats are summarized to make room.
 
 ```env
 MODEL=google:gemini-3.6-flash
+MODEL=vertex:gemini-4-hydrogen
 MODEL=openai:gpt-4o
 MODEL=anthropic:claude-sonnet-4-5
 MODEL=ollama:llama3.2
@@ -163,7 +164,8 @@ MODEL=ollama:llama3.2
 
 - A name without a prefix is read as a Google model, so `MODEL=gemini-3.6-flash` still works.
 - For Google, `GOOGLE_GENERATIVE_AI_API_KEY` (the AI SDK's own name) works as well as `GEMINI_API_KEY`.
-- A provider only works if its API key is set. If it is missing, the server says so when it
+- For Vertex AI (`vertex:<model>`), the server authenticates with Google Cloud Application Default Credentials (ADC) instead of an API key. Set `GOOGLE_VERTEX_PROJECT` (falls back to `GOOGLE_CLOUD_PROJECT`) and optionally `GOOGLE_VERTEX_LOCATION` (defaults to `global`). When only Vertex AI is configured and `MODEL` is unset, the server defaults to `vertex:gemini-4-hydrogen`.
+- A provider only works if its API key (or Vertex AI project) is set. If it is missing, the server says so when it
   starts. Ollama runs on your machine and needs no key.
 - Restart the server after changing `MODEL`.
 - The side panel only picks *on-device* or *server*. It never picks the server's model,
