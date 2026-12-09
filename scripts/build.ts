@@ -7,8 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
-import { loadDotEnv, getEnv, ensureAuthToken } from '../server/security.ts';
-import { copyStaticFiles, createBuildOptions, staticFiles } from './buildConfig.ts';
+import { loadDotEnv, ensureAuthToken } from '../server/security.ts';
+import { copyStaticFiles, createBuildOptions, resolveServerUrl, staticFiles } from './buildConfig.ts';
 import { startReloadServer } from './reloadServer.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -17,8 +17,7 @@ const envPath = path.join(rootDir, '.env');
 
 const env = loadDotEnv(envPath);
 const authToken = ensureAuthToken(env, envPath);
-const port = getEnv(env, 'PORT') || '3000';
-const serverUrl = `http://localhost:${port}`;
+const serverUrl = resolveServerUrl(env);
 const RELOAD_PORT = 35729;
 const { name: extensionName } = JSON.parse(fs.readFileSync(path.join(rootDir, 'extension/manifest.json'), 'utf8'));
 

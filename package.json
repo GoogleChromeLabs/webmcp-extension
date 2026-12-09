@@ -20,6 +20,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
     "build": "node scripts/build.ts",
     "dev": "node scripts/build.ts --watch",
+    "package:extension": "node scripts/package.ts",
     "test": "node scripts/test.ts",
     "test:unit": "node scripts/test.ts unit",
     "test:smoke": "node scripts/test.ts smoke",
