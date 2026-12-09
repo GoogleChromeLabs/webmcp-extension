@@ -33,6 +33,8 @@ interface ProviderSpec {
   isConfigured?: (env: DotEnv) => boolean;
   /** Requirement phrase used when this provider is requested without required configuration. */
   missingConfigMessage?: string;
+  /** Optional provider-specific validation run before opening a model; returns a problem message if invalid. */
+  validate?: (env: DotEnv) => string | null;
   open: (options: ProviderOptions) => (modelId: string) => ChatModel;
 }
 
@@ -47,6 +49,8 @@ const GOOGLE_DEFAULT_MODEL = 'google:gemini-3.6-flash';
 const VERTEX_DEFAULT_MODEL = 'vertex:gemini-4-hydrogen';
 const VERTEX_DEFAULT_LOCATION = 'global';
 const VERTEX_PROJECT_KEYS = ['GOOGLE_VERTEX_PROJECT', 'GOOGLE_CLOUD_PROJECT'];
+/** Matches `@ai-sdk/google-vertex`'s single DNS label requirement for `location`. */
+const VERTEX_LOCATION_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 
 const PROVIDERS: Record<string, ProviderSpec> = {
   google: {
@@ -78,10 +82,17 @@ const PROVIDERS: Record<string, ProviderSpec> = {
     defaultModel: VERTEX_DEFAULT_MODEL,
     isConfigured: (env) => Boolean(readEnv(env, VERTEX_PROJECT_KEYS)),
     missingConfigMessage: 'GOOGLE_VERTEX_PROJECT or GOOGLE_CLOUD_PROJECT must be set',
+    validate: (env) => {
+      const location = getEnv(env, 'GOOGLE_VERTEX_LOCATION');
+      if (location && !VERTEX_LOCATION_PATTERN.test(location)) {
+        return `GOOGLE_VERTEX_LOCATION="${location}" is invalid. Expected a GCP region such as "global" or "us-central1" (letters, digits, and hyphens).`;
+      }
+      return null;
+    },
     open: ({ env }) =>
       createGoogleVertex({
         project: readEnv(env, VERTEX_PROJECT_KEYS) ?? undefined,
-        location: getEnv(env, 'GOOGLE_VERTEX_LOCATION') ?? VERTEX_DEFAULT_LOCATION,
+        location: getEnv(env, 'GOOGLE_VERTEX_LOCATION')?.toLowerCase() ?? VERTEX_DEFAULT_LOCATION,
       }),
   },
 };
@@ -169,12 +180,21 @@ export function loadProviders(env: DotEnv = {}): ProviderConfig {
       'No model API key found. Set GEMINI_API_KEY, OPENAI_API_KEY or ANTHROPIC_API_KEY in .env, set GOOGLE_VERTEX_PROJECT or GOOGLE_CLOUD_PROJECT for MODEL=vertex:<model>, or use MODEL=ollama:<model> to run locally';
   }
 
+  if (!problem && parsed) {
+    problem = PROVIDERS[parsed.providerId].validate?.(env) ?? null;
+  }
+
   let model: ChatModel | null = null;
   if (!problem && parsed) {
     const provider = PROVIDERS[parsed.providerId];
     const apiKey = readEnv(env, provider.keys);
     const baseURL = provider.baseUrl ? getEnv(env, provider.baseUrl) || undefined : undefined;
-    model = provider.open({ apiKey: apiKey ?? undefined, baseURL, env })(parsed.modelId);
+    try {
+      model = provider.open({ apiKey: apiKey ?? undefined, baseURL, env })(parsed.modelId);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      problem = `Could not initialize "${parsed.providerId}" provider: ${detail}`;
+    }
   }
 
   return {

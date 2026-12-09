@@ -300,7 +300,7 @@ test('Vertex prefers GOOGLE_VERTEX_PROJECT over GOOGLE_CLOUD_PROJECT and default
   );
 });
 
-test('Vertex honors explicit GOOGLE_VERTEX_LOCATION override', () => {
+test('Vertex honors explicit GOOGLE_VERTEX_LOCATION override and rejects invalid locations without throwing', () => {
   const config = load({
     MODEL: 'vertex:gemini-2.5-flash',
     GOOGLE_VERTEX_PROJECT: 'vertex-proj',
@@ -313,6 +313,30 @@ test('Vertex honors explicit GOOGLE_VERTEX_LOCATION override', () => {
     modelBaseUrlOf(config.model),
     'https://us-central1-aiplatform.googleapis.com/v1beta1/projects/vertex-proj/locations/us-central1/publishers/google',
   );
+
+  // Uppercase location names normalize to lowercase so "GLOBAL" hits the global endpoint.
+  const uppercaseGlobal = load({
+    MODEL: 'vertex:gemini-2.5-flash',
+    GOOGLE_VERTEX_PROJECT: 'vertex-proj',
+    GOOGLE_VERTEX_LOCATION: 'GLOBAL',
+  });
+  assert.equal(uppercaseGlobal.problem, null);
+  assert.equal(
+    modelBaseUrlOf(uppercaseGlobal.model),
+    'https://aiplatform.googleapis.com/v1beta1/projects/vertex-proj/locations/global/publishers/google',
+  );
+
+  // Invalid DNS labels report a diagnostic problem instead of throwing and crashing startup.
+  for (const badLocation of ['us_central1', 'https://us-central1', '-us-central1', 'us-central1/bad']) {
+    const invalid = load({
+      MODEL: 'vertex:gemini-2.5-flash',
+      GOOGLE_VERTEX_PROJECT: 'vertex-proj',
+      GOOGLE_VERTEX_LOCATION: badLocation,
+    });
+    assert.equal(invalid.model, null);
+    assert.match(problemOf(invalid), /GOOGLE_VERTEX_LOCATION/);
+    assert.match(problemOf(invalid), /invalid/i);
+  }
 });
 
 test('Vertex defaults to vertex:gemini-4-hydrogen when MODEL is unset, while API-key providers take precedence', () => {
