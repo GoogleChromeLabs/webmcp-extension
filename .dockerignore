@@ -1,0 +1,40 @@
+# Copyright 2026 Google LLC
+# SPDX-License-Identifier: Apache-2.0
+
+# Version control and GitHub metadata
+.git
+.gitignore
+.github
+
+# Dependencies and build outputs
+node_modules
+dist
+dist-zip
+
+# Environment files, secrets, and signing keys
+.env
+.env.*
+**/*.pem
+**/*.crx
+**/*.zip
+
+# Tests, documentation, and local tooling
+tests
+docs
+*.md
+.agents
+.claude
+.editorconfig
+.nvmrc
+skills-lock.json
+tsconfig.node.json
+
+# Docker metadata
+Dockerfile
+.dockerignore
+
+# OS and log artifacts
+**/.DS_Store
+**/Thumbs.db
+*.log
+npm-debug.log*
