@@ -8,13 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { loadDotEnv, ensureAuthToken } from '../server/security.ts';
-import {
-  buildExtension,
-  copyStaticFiles,
-  createBuildOptions,
-  resolveServerUrl,
-  staticFiles,
-} from './buildConfig.ts';
+import { copyStaticFiles, createBuildOptions, resolveServerUrl, staticFiles } from './buildConfig.ts';
 import { startReloadServer } from './reloadServer.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -28,39 +22,45 @@ const RELOAD_PORT = 35729;
 const { name: extensionName } = JSON.parse(fs.readFileSync(path.join(rootDir, 'extension/manifest.json'), 'utf8'));
 
 const isWatch = process.argv.includes('--watch');
+
 const distDir = path.join(rootDir, 'dist');
+if (!isWatch) {
+  fs.rmSync(distDir, { recursive: true, force: true });
+}
+fs.mkdirSync(distDir, { recursive: true });
+
+copyStaticFiles(rootDir, distDir);
+
+const reloadServer = isWatch
+  ? await startReloadServer(RELOAD_PORT).catch((error: Error) => {
+      console.warn(`⚠️  Hot reload is off (${error.message}). Reload ${extensionName} by hand after each rebuild.`);
+      return undefined;
+    })
+  : undefined;
+
+const buildOptions = createBuildOptions({
+  rootDir,
+  outDir: distDir,
+  authToken,
+  serverUrl,
+  reloadUrl: reloadServer?.url,
+});
+
+// The errors of the latest build of each bundle, empty when it succeeded. The
+// extension is only reloaded when all of them have built and none has errors.
+const bundleErrors = new Map<string, string>();
+let reloadTimeout: ReturnType<typeof setTimeout> | undefined;
+function afterBuild(): void {
+  clearTimeout(reloadTimeout);
+  const errors = [...bundleErrors.values()].filter(Boolean).join('\n');
+  if (errors) {
+    reloadServer?.reportErrors(errors);
+  } else if (bundleErrors.size === buildOptions.length) {
+    reloadTimeout = setTimeout(() => reloadServer?.reload(), 100);
+  }
+}
 
 if (isWatch) {
-  fs.mkdirSync(distDir, { recursive: true });
-  copyStaticFiles(rootDir, distDir);
-
-  const reloadServer = await startReloadServer(RELOAD_PORT).catch((error: Error) => {
-    console.warn(`⚠️  Hot reload is off (${error.message}). Reload ${extensionName} by hand after each rebuild.`);
-    return undefined;
-  });
-
-  const buildOptions = createBuildOptions({
-    rootDir,
-    outDir: distDir,
-    authToken,
-    serverUrl,
-    reloadUrl: reloadServer?.url,
-  });
-
-  // The errors of the latest build of each bundle, empty when it succeeded. The
-  // extension is only reloaded when all of them have built and none has errors.
-  const bundleErrors = new Map<string, string>();
-  let reloadTimeout: ReturnType<typeof setTimeout> | undefined;
-  function afterBuild(): void {
-    clearTimeout(reloadTimeout);
-    const errors = [...bundleErrors.values()].filter(Boolean).join('\n');
-    if (errors) {
-      reloadServer?.reportErrors(errors);
-    } else if (bundleErrors.size === buildOptions.length) {
-      reloadTimeout = setTimeout(() => reloadServer?.reload(), 100);
-    }
-  }
-
   for (const options of buildOptions) {
     const ctx = await esbuild.context({
       ...options,
@@ -105,9 +105,9 @@ if (isWatch) {
       }
     });
   }
-  console.log(`👀 Watching for changes with WebMCP auth token injected (server: ${serverUrl})...`);
+  console.log('👀 Watching for changes with WebMCP auth token injected...');
   if (reloadServer) console.log(`🔄 Hot reload is on. ${extensionName} reloads in Chrome after every rebuild.`);
 } else {
-  await buildExtension({ rootDir, outDir: distDir, authToken, serverUrl });
-  console.log(`⚡ Build complete with WebMCP auth token injected (server: ${serverUrl}).`);
+  await Promise.all(buildOptions.map((options) => esbuild.build(options)));
+  console.log('⚡ Build complete with WebMCP auth token injected.');
 }
