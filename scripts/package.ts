@@ -64,15 +64,15 @@ export function parsePackageArgs(
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--out') {
-      const value = argv[i + 1];
-      if (!value || !value.trim()) {
+      const value = argv[i + 1]?.trim();
+      if (!value) {
         throw new Error('Missing value for --out');
       }
       outPath = path.resolve(cwd, value);
       i++;
     } else if (arg.startsWith('--out=')) {
-      const value = arg.slice('--out='.length);
-      if (!value.trim()) {
+      const value = arg.slice('--out='.length).trim();
+      if (!value) {
         throw new Error('Missing value for --out');
       }
       outPath = path.resolve(cwd, value);
@@ -140,7 +140,12 @@ export function createZipBuffer(entries: readonly ZipEntryInput[]): Buffer {
   let offset = 0;
 
   for (const entry of entries) {
-    if (!entry.name || entry.name.startsWith('/') || entry.name.includes('\\')) {
+    const segments = entry.name.split('/');
+    if (
+      !entry.name ||
+      entry.name.includes('\\') ||
+      segments.some((segment) => segment === '' || segment === '.' || segment === '..')
+    ) {
       throw new Error(`Invalid zip entry path: "${entry.name}"`);
     }
 

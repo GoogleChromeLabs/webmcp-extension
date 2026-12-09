@@ -43,11 +43,22 @@ export interface ExtensionBuildConfig extends ContentScriptBuildConfig {
 }
 
 /**
- * Trims surrounding whitespace and removes trailing slashes from a server base
- * URL so `/api/...` paths join without double slashes.
+ * Trims surrounding whitespace, strips trailing slashes, and validates that a
+ * server base URL uses an explicit `http:` or `https:` protocol so `/api/...`
+ * paths join cleanly and misconfigured builds fail early.
  */
 export function normalizeServerUrl(url: string): string {
-  return url.trim().replace(/\/+$/, '');
+  const normalized = url.trim().replace(/\/+$/, '');
+  let parsed: URL;
+  try {
+    parsed = new URL(normalized);
+  } catch {
+    throw new Error(`Invalid WEBMCP_SERVER_URL "${url}": expected a valid http:// or https:// URL`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Invalid WEBMCP_SERVER_URL "${url}": protocol must be http: or https:`);
+  }
+  return normalized;
 }
 
 /**
@@ -70,8 +81,7 @@ export function resolveServerUrl(
 
   const configured = read('WEBMCP_SERVER_URL');
   if (configured) {
-    const normalized = normalizeServerUrl(configured);
-    if (normalized) return normalized;
+    return normalizeServerUrl(configured);
   }
 
   const port = read('PORT') || '3000';

@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { createBuildOptions, normalizeServerUrl, resolveServerUrl } from '../../scripts/buildConfig.ts';
-import { packageExtension, parsePackageArgs, zipDirectory } from '../../scripts/package.ts';
+import { createZipBuffer, packageExtension, parsePackageArgs, zipDirectory } from '../../scripts/package.ts';
 
 interface ParsedZipEntry {
   name: string;
@@ -109,6 +109,23 @@ test('buildConfig - resolveServerUrl defaults to localhost with PORT and normali
   );
   assert.equal(resolveServerUrl({ PORT: '4000' }, { WEBMCP_SERVER_URL: '   ' }), 'http://localhost:4000');
   assert.equal(normalizeServerUrl('https://example.com///'), 'https://example.com');
+
+  assert.throws(
+    () => resolveServerUrl({}, { WEBMCP_SERVER_URL: 'example.run.app' }),
+    /Invalid WEBMCP_SERVER_URL/
+  );
+  assert.throws(
+    () => resolveServerUrl({}, { WEBMCP_SERVER_URL: 'localhost:3000' }),
+    /protocol must be http: or https:/
+  );
+  assert.throws(
+    () => resolveServerUrl({}, { WEBMCP_SERVER_URL: 'ftp://example.com' }),
+    /protocol must be http: or https:/
+  );
+  assert.throws(
+    () => resolveServerUrl({}, { WEBMCP_SERVER_URL: '///' }),
+    /Invalid WEBMCP_SERVER_URL/
+  );
 });
 
 test('buildConfig - createBuildOptions injects normalized WEBMCP_SERVER_URL and preserves WEBMCP_AUTH_TOKEN', () => {
@@ -134,17 +151,32 @@ test('package - parsePackageArgs resolves default and --out paths and rejects in
     path.join(rootDir, 'dist-zip', 'webmcp-extension.zip')
   );
   assert.equal(
-    parsePackageArgs(['--out', 'artifacts/custom.zip'], rootDir, cwd).outPath,
+    parsePackageArgs(['--out', '  artifacts/custom.zip  '], rootDir, cwd).outPath,
     path.resolve(cwd, 'artifacts/custom.zip')
   );
   assert.equal(
-    parsePackageArgs(['--out=artifacts/inline.zip'], rootDir, cwd).outPath,
+    parsePackageArgs(['--out=  artifacts/inline.zip  '], rootDir, cwd).outPath,
     path.resolve(cwd, 'artifacts/inline.zip')
   );
 
   assert.throws(() => parsePackageArgs(['--out'], rootDir, cwd), /Missing value for --out/);
   assert.throws(() => parsePackageArgs(['--out='], rootDir, cwd), /Missing value for --out/);
   assert.throws(() => parsePackageArgs(['--unknown'], rootDir, cwd), /Unknown argument/);
+});
+
+test('package - createZipBuffer rejects path traversal and malformed entry paths', () => {
+  const payload = Buffer.from('x', 'utf8');
+  for (const invalidPath of ['../escape.txt', 'nested/../escape.txt', '..', './dot.txt', '/abs.txt', 'a\\b.txt', 'a//b.txt']) {
+    assert.throws(
+      () => createZipBuffer([{ name: invalidPath, data: payload }]),
+      /Invalid zip entry path/,
+      `expected "${invalidPath}" to be rejected`
+    );
+  }
+
+  const archive = createZipBuffer([{ name: 'foo..bar.txt', data: payload }]);
+  const entries = readZipArchive(archive);
+  assert.deepEqual(entries.map((entry) => entry.name), ['foo..bar.txt']);
 });
 
 test('package - zipDirectory writes valid deflated zip with forward-slash paths and verified CRC32', (t) => {
