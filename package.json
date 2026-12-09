@@ -41,15 +41,15 @@
     "streaming-markdown-html": "^0.1.1"
   },
   "devDependencies": {
-    "@puppeteer/browsers": "^3.2.6",
-    "@types/chrome": "^0.3.7",
-    "@types/node": "^26.6.5",
-    "@types/react": "^19.3.0",
+    "@puppeteer/browsers": "^3.3.1",
+    "@types/chrome": "^0.3.10",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2",
-    "linkedom": "^0.18.14",
-    "puppeteer-core": "^25.16.0",
+    "linkedom": "^0.18.15",
+    "puppeteer-core": "^25.19.0",
     "typescript": "^7.0.2",
-    "webmcp-types": "^0.2.0"
+    "webmcp-types": "^0.2.1"
   }
 }
