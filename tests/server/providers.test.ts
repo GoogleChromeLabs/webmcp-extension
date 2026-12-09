@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { describeModel, loadProviders, parseModelSpec } from '../../server/providers.ts';
+import { describeModel, loadProviders, parseModelSpec, type ChatModel } from '../../server/providers.ts';
 
 /**
  * Every name the loader looks for. A key left in the developer's own shell
@@ -22,6 +22,10 @@ const ENV_NAMES = [
   'OPENAI_BASE_URL',
   'ANTHROPIC_BASE_URL',
   'OLLAMA_HOST',
+  'GOOGLE_VERTEX_PROJECT',
+  'GOOGLE_CLOUD_PROJECT',
+  'GOOGLE_VERTEX_LOCATION',
+  'GOOGLE_VERTEX_API_KEY',
   'MODEL',
 ];
 
@@ -43,6 +47,11 @@ function load(env: Record<string, string>) {
 function problemOf(config: { problem: string | null }) {
   assert.ok(config.problem, 'a problem to report');
   return String(config.problem);
+}
+
+/** Reads the constructed base URL from a model without invoking ADC or network calls. */
+function modelBaseUrlOf(model: ChatModel | null): string | undefined {
+  return (model as unknown as { config?: { baseURL?: string } } | null)?.config?.baseURL;
 }
 
 /**
@@ -153,6 +162,8 @@ test('loadProviders says what is wrong instead of failing later', () => {
   const none = load({});
   assert.match(problemOf(none), /No model API key found/);
   assert.match(problemOf(none), /GEMINI_API_KEY, OPENAI_API_KEY or ANTHROPIC_API_KEY/);
+  assert.match(problemOf(none), /MODEL=vertex:<model>/);
+  assert.match(problemOf(none), /MODEL=ollama:<model>/);
   assert.equal(none.model, null);
 
   // A key, but a MODEL naming a provider nobody here can talk to. Note that a
@@ -240,4 +251,107 @@ test('Ollama does not count as configured unless MODEL asks for it', () => {
   // It also stays out of the way of a provider that is properly set up.
   const google = load({ GEMINI_API_KEY: 'g-test' });
   assert.deepEqual(google.configured, ['google']);
+});
+
+test('parseModelSpec accepts vertex:<model> and rejects empty vertex model ids', () => {
+  assert.deepEqual(parseModelSpec('vertex:gemini-2.5-flash'), {
+    providerId: 'vertex',
+    modelId: 'gemini-2.5-flash',
+  });
+  assert.deepEqual(parseModelSpec('VERTEX:gemini-4-hydrogen'), {
+    providerId: 'vertex',
+    modelId: 'gemini-4-hydrogen',
+  });
+  assert.equal(parseModelSpec('vertex:'), null);
+});
+
+test('Vertex prefers GOOGLE_VERTEX_PROJECT over GOOGLE_CLOUD_PROJECT and defaults location to global', () => {
+  const primary = load({
+    MODEL: 'vertex:gemini-2.5-flash',
+    GOOGLE_VERTEX_PROJECT: 'vertex-proj',
+    GOOGLE_CLOUD_PROJECT: 'cloud-proj',
+  });
+
+  assert.equal(primary.problem, null);
+  assert.deepEqual(primary.configured, ['vertex']);
+  assert.equal(describeModel(primary), 'vertex:gemini-2.5-flash');
+  assert.ok(primary.model);
+  assert.equal(primary.model.modelId, 'gemini-2.5-flash');
+  assert.equal(
+    modelBaseUrlOf(primary.model),
+    'https://aiplatform.googleapis.com/v1beta1/projects/vertex-proj/locations/global/publishers/google',
+  );
+
+  // Falls back to GOOGLE_CLOUD_PROJECT when GOOGLE_VERTEX_PROJECT is blank,
+  // and treats blank GOOGLE_VERTEX_LOCATION as unset (defaulting to global).
+  const fallback = load({
+    MODEL: 'vertex:gemini-2.5-flash',
+    GOOGLE_VERTEX_PROJECT: '   ',
+    GOOGLE_CLOUD_PROJECT: 'cloud-proj',
+    GOOGLE_VERTEX_LOCATION: '   ',
+  });
+
+  assert.equal(fallback.problem, null);
+  assert.deepEqual(fallback.configured, ['vertex']);
+  assert.ok(fallback.model);
+  assert.equal(
+    modelBaseUrlOf(fallback.model),
+    'https://aiplatform.googleapis.com/v1beta1/projects/cloud-proj/locations/global/publishers/google',
+  );
+});
+
+test('Vertex honors explicit GOOGLE_VERTEX_LOCATION override', () => {
+  const config = load({
+    MODEL: 'vertex:gemini-2.5-flash',
+    GOOGLE_VERTEX_PROJECT: 'vertex-proj',
+    GOOGLE_VERTEX_LOCATION: 'us-central1',
+  });
+
+  assert.equal(config.problem, null);
+  assert.ok(config.model);
+  assert.equal(
+    modelBaseUrlOf(config.model),
+    'https://us-central1-aiplatform.googleapis.com/v1beta1/projects/vertex-proj/locations/us-central1/publishers/google',
+  );
+});
+
+test('Vertex defaults to vertex:gemini-4-hydrogen when MODEL is unset, while API-key providers take precedence', () => {
+  const vertexOnly = load({ GOOGLE_VERTEX_PROJECT: 'vertex-proj' });
+
+  assert.equal(vertexOnly.problem, null);
+  assert.deepEqual(vertexOnly.configured, ['vertex']);
+  assert.equal(describeModel(vertexOnly), 'vertex:gemini-4-hydrogen');
+  assert.ok(vertexOnly.model);
+  assert.equal(vertexOnly.model.modelId, 'gemini-4-hydrogen');
+
+  const apiKeyAndVertex = load({
+    OPENAI_API_KEY: 'sk-test',
+    GOOGLE_VERTEX_PROJECT: 'vertex-proj',
+  });
+
+  assert.equal(apiKeyAndVertex.problem, null);
+  assert.deepEqual(apiKeyAndVertex.configured, ['openai', 'vertex']);
+  assert.equal(describeModel(apiKeyAndVertex), 'openai:gpt-4o');
+  assert.ok(apiKeyAndVertex.model);
+  assert.equal(apiKeyAndVertex.model.modelId, 'gpt-4o');
+});
+
+test('Vertex reports required project variables when neither project env var is set', () => {
+  const noneConfigured = load({ MODEL: 'vertex:gemini-2.5-flash' });
+
+  assert.equal(noneConfigured.model, null);
+  assert.deepEqual(noneConfigured.configured, []);
+  assert.match(problemOf(noneConfigured), /GOOGLE_VERTEX_PROJECT/);
+  assert.match(problemOf(noneConfigured), /GOOGLE_CLOUD_PROJECT/);
+
+  const otherConfigured = load({
+    MODEL: 'vertex:gemini-2.5-flash',
+    OPENAI_API_KEY: 'sk-test',
+  });
+
+  assert.equal(otherConfigured.model, null);
+  assert.deepEqual(otherConfigured.configured, ['openai']);
+  assert.match(problemOf(otherConfigured), /GOOGLE_VERTEX_PROJECT/);
+  assert.match(problemOf(otherConfigured), /GOOGLE_CLOUD_PROJECT/);
+  assert.match(problemOf(otherConfigured), /configured: openai/);
 });

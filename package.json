@@ -30,6 +30,7 @@
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.88",
     "@ai-sdk/google": "^4.0.105",
+    "@ai-sdk/google-vertex": "^5.0.122",
     "@ai-sdk/openai": "^4.0.102",
     "@cfworker/json-schema": "^4.1.6",
     "ai": "^7.0.155",

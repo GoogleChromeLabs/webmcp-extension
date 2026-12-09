@@ -5,6 +5,7 @@
 
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
+import { createGoogleVertex } from '@ai-sdk/google-vertex';
 import { createOpenAI } from '@ai-sdk/openai';
 import type { LanguageModel } from 'ai';
 
@@ -15,6 +16,7 @@ const IMPLIED_PROVIDER = 'google';
 interface ProviderOptions {
   apiKey?: string;
   baseURL?: string;
+  env: DotEnv;
 }
 
 /** What every provider hands back: a model instance, never a gateway id string. */
@@ -24,9 +26,13 @@ interface ProviderSpec {
   /** Env names of the API key, in order of preference. */
   keys: string[];
   /** Env name of an optional base URL override. */
-  baseUrl: string;
+  baseUrl?: string;
   /** Model used when `MODEL` is unset. */
   defaultModel?: string;
+  /** Custom configuration predicate for providers that do not use an API key. */
+  isConfigured?: (env: DotEnv) => boolean;
+  /** Requirement phrase used when this provider is requested without required configuration. */
+  missingConfigMessage?: string;
   open: (options: ProviderOptions) => (modelId: string) => ChatModel;
 }
 
@@ -38,31 +44,45 @@ function normalizeOllamaUrl(rawUrl: string | undefined): string {
 }
 
 const GOOGLE_DEFAULT_MODEL = 'google:gemini-3.6-flash';
+const VERTEX_DEFAULT_MODEL = 'vertex:gemini-4-hydrogen';
+const VERTEX_DEFAULT_LOCATION = 'global';
+const VERTEX_PROJECT_KEYS = ['GOOGLE_VERTEX_PROJECT', 'GOOGLE_CLOUD_PROJECT'];
 
 const PROVIDERS: Record<string, ProviderSpec> = {
   google: {
     keys: ['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'],
     baseUrl: 'GOOGLE_GENERATIVE_AI_BASE_URL',
     defaultModel: GOOGLE_DEFAULT_MODEL,
-    open: (options) => createGoogleGenerativeAI(options),
+    open: ({ apiKey, baseURL }) => createGoogleGenerativeAI({ apiKey, baseURL }),
   },
   openai: {
     keys: ['OPENAI_API_KEY'],
     baseUrl: 'OPENAI_BASE_URL',
     defaultModel: 'openai:gpt-4o',
-    open: (options) => createOpenAI(options).chat,
+    open: ({ apiKey, baseURL }) => createOpenAI({ apiKey, baseURL }).chat,
   },
   anthropic: {
     keys: ['ANTHROPIC_API_KEY'],
     baseUrl: 'ANTHROPIC_BASE_URL',
     defaultModel: 'anthropic:claude-sonnet-4-5',
-    open: (options) => createAnthropic(options),
+    open: ({ apiKey, baseURL }) => createAnthropic({ apiKey, baseURL }),
   },
   ollama: {
     keys: [],
     baseUrl: 'OLLAMA_HOST',
-    open: (options) =>
-      createOpenAI({ ...options, apiKey: 'ollama', baseURL: normalizeOllamaUrl(options.baseURL) }).chat,
+    open: ({ baseURL }) =>
+      createOpenAI({ apiKey: 'ollama', baseURL: normalizeOllamaUrl(baseURL) }).chat,
+  },
+  vertex: {
+    keys: [],
+    defaultModel: VERTEX_DEFAULT_MODEL,
+    isConfigured: (env) => Boolean(readEnv(env, VERTEX_PROJECT_KEYS)),
+    missingConfigMessage: 'GOOGLE_VERTEX_PROJECT or GOOGLE_CLOUD_PROJECT must be set',
+    open: ({ env }) =>
+      createGoogleVertex({
+        project: readEnv(env, VERTEX_PROJECT_KEYS) ?? undefined,
+        location: getEnv(env, 'GOOGLE_VERTEX_LOCATION') ?? VERTEX_DEFAULT_LOCATION,
+      }),
   },
 };
 
@@ -117,34 +137,44 @@ export interface ProviderConfig {
  */
 export function loadProviders(env: DotEnv = {}): ProviderConfig {
   const configured = Object.entries(PROVIDERS)
-    .filter(([, p]) => readEnv(env, p.keys))
+    .filter(([, p]) => (p.isConfigured ? p.isConfigured(env) : Boolean(readEnv(env, p.keys))))
     .map(([id]) => id);
 
   const defaultSpec = PROVIDERS[configured[0]]?.defaultModel ?? GOOGLE_DEFAULT_MODEL;
 
-  const requested = getEnv(env, 'MODEL') || defaultSpec;
+  const explicitModel = getEnv(env, 'MODEL');
+  const requested = explicitModel || defaultSpec;
   const parsed = parseModelSpec(requested);
 
-  if (parsed && PROVIDERS[parsed.providerId]?.keys.length === 0 && !configured.includes(parsed.providerId)) {
+  if (
+    parsed &&
+    PROVIDERS[parsed.providerId]?.keys.length === 0 &&
+    !PROVIDERS[parsed.providerId]?.isConfigured &&
+    !configured.includes(parsed.providerId)
+  ) {
     configured.push(parsed.providerId);
   }
 
   let problem: string | null = null;
   if (!parsed) {
-    problem = `MODEL="${requested}" is not understood. Use provider:model, such as openai:gpt-4o, anthropic:claude-sonnet-4-5, google:gemini-3.6-flash or ollama:llama3.2 (known providers: ${Object.keys(PROVIDERS).join(', ')})`;
+    problem = `MODEL="${requested}" is not understood. Use provider:model, such as openai:gpt-4o, anthropic:claude-sonnet-4-5, google:gemini-3.6-flash, vertex:gemini-4-hydrogen or ollama:llama3.2 (known providers: ${Object.keys(PROVIDERS).join(', ')})`;
+  } else if (!configured.includes(parsed.providerId) && (configured.length > 0 || explicitModel)) {
+    const provider = PROVIDERS[parsed.providerId];
+    const configuredSuffix = configured.length > 0 ? ` (configured: ${configured.join(', ')})` : '';
+    problem = provider.missingConfigMessage
+      ? `MODEL asks for "${parsed.providerId}" but ${provider.missingConfigMessage}${configuredSuffix}`
+      : `MODEL asks for "${parsed.providerId}" but ${provider.keys[0]} is not set in .env${configuredSuffix}`;
   } else if (configured.length === 0) {
-    problem = 'No model API key found. Set GEMINI_API_KEY, OPENAI_API_KEY or ANTHROPIC_API_KEY in .env, or use MODEL=ollama:<model> to run locally';
-  } else if (!configured.includes(parsed.providerId)) {
-    const keyName = PROVIDERS[parsed.providerId].keys[0];
-    problem = `MODEL asks for "${parsed.providerId}" but ${keyName} is not set in .env (configured: ${configured.join(', ')})`;
+    problem =
+      'No model API key found. Set GEMINI_API_KEY, OPENAI_API_KEY or ANTHROPIC_API_KEY in .env, set GOOGLE_VERTEX_PROJECT or GOOGLE_CLOUD_PROJECT for MODEL=vertex:<model>, or use MODEL=ollama:<model> to run locally';
   }
 
   let model: ChatModel | null = null;
   if (!problem && parsed) {
     const provider = PROVIDERS[parsed.providerId];
     const apiKey = readEnv(env, provider.keys);
-    const baseURL = getEnv(env, provider.baseUrl) || undefined;
-    model = provider.open({ apiKey: apiKey ?? undefined, baseURL })(parsed.modelId);
+    const baseURL = provider.baseUrl ? getEnv(env, provider.baseUrl) || undefined : undefined;
+    model = provider.open({ apiKey: apiKey ?? undefined, baseURL, env })(parsed.modelId);
   }
 
   return {
