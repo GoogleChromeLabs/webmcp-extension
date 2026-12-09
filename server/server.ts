@@ -14,7 +14,7 @@ import type { ModelMessage } from 'ai';
 
 import { buildSystemInstruction } from '../shared/systemPrompt.ts';
 import { describeModel, loadProviders } from './providers.ts';
-import { appendTurnMessages, buildTools, hasPendingToolCalls } from './tools.ts';
+import { appendTurnMessages, buildTools, buildTurnMetrics, hasPendingToolCalls } from './tools.ts';
 import type { ToolDeclaration, ToolResponse } from './tools.ts';
 import {
   loadDotEnv,
@@ -456,12 +456,23 @@ const server = http.createServer(async (req, res) => {
           }
         }
 
-        const [response, rawToolCalls] = await Promise.all([result.response, result.toolCalls]);
+        const [response, rawToolCalls, rawUsage] = await Promise.all([
+          result.response,
+          result.toolCalls,
+          Promise.resolve(result.usage).catch(() => undefined),
+        ]);
         const functionCalls = rawToolCalls.map((call) => ({
           id: call.toolCallId,
           name: call.toolName,
           args: call.input ?? {},
         }));
+        const metrics = buildTurnMetrics({ tools, toolResponses, functionCalls, usage: rawUsage });
+        if (metrics.usage) {
+          const { inputTokens = 0, outputTokens = 0, totalTokens = 0 } = metrics.usage;
+          console.log(
+            `  Tokens: ${inputTokens.toLocaleString('en-US')} in / ${outputTokens.toLocaleString('en-US')} out (${totalTokens.toLocaleString('en-US')} total) [${metrics.mode}]`
+          );
+        }
 
         if (!clientGone.signal.aborted && chatSessions.get(currentChatId) === nextHistory) {
           chatSessions.delete(currentChatId);
@@ -479,6 +490,9 @@ const server = http.createServer(async (req, res) => {
           path: url.pathname,
           statusCode: 200,
           startTime,
+          chatId: currentChatId,
+          model: activeModel,
+          metrics,
           requestPayload: { chatId: currentChatId, message, toolResponses, tools },
           responsePayload: finalPayload,
         });
