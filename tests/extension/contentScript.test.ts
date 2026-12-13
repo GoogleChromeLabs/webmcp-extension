@@ -240,6 +240,61 @@ test('content script turns null schemas into undefined', async () => {
   assert.equal(tool.frameId, 0);
 });
 
+
+test('content script ignores a second install in the same frame (#110)', () => {
+  const sent: SentMessage[] = [];
+  const listeners: Array<(message: unknown, sender: unknown, reply: unknown) => unknown> = [];
+
+  const win: Record<string, unknown> = {
+    location: { href: 'https://example.com/tools' },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  win.top = win;
+
+  const sandbox: Record<string, unknown> = {
+    window: win,
+    console: { debug() {}, log() {}, warn() {}, error() {} },
+    setTimeout,
+    clearTimeout,
+    document: {
+      modelContext: {
+        ontoolchange: undefined,
+        getTools: async () => [],
+      },
+    },
+    chrome: {
+      runtime: {
+        onMessage: {
+          addListener(fn: (message: unknown, sender: unknown, reply: unknown) => unknown) {
+            listeners.push(fn);
+          },
+        },
+        sendMessage(message: SentMessage) {
+          sent.push(message);
+          return Promise.resolve();
+        },
+      },
+    },
+  };
+  sandbox.globalThis = sandbox;
+
+  vm.createContext(sandbox);
+  vm.runInContext(CONTENT_SCRIPT, sandbox, { filename: 'content.js' });
+  vm.runInContext(CONTENT_SCRIPT, sandbox, { filename: 'content.js' });
+
+  assert.equal(
+    listeners.length,
+    1,
+    `expected one onMessage listener after two installs; got ${listeners.length}`
+  );
+  assert.equal(
+    win.__webmcpExtensionContentScriptInstalled__,
+    true,
+    'guard flag should remain set after the skipped second install'
+  );
+});
+
 test('content script skips a tool whose source document is gone', async () => {
   const { sent, listener } = loadContentScript(
     [
