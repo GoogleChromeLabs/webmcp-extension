@@ -8,6 +8,26 @@
 // which keeps its top-level names out of the global scope.
 export {};
 
+/**
+ * Guard against a second copy of this content script in the same frame.
+ *
+ * `background.ts` injects `content.js` on install/update for already-open tabs,
+ * while the manifest `content_scripts` entry also injects into tabs that load
+ * during that window. Both copies would answer `EXECUTE_TOOL`, so each call
+ * would run twice (#110). Content scripts for one extension share an isolated
+ * world, so a window flag is enough to keep a single listener.
+ */
+const CONTENT_SCRIPT_GUARD = '__webmcpExtensionContentScriptInstalled__';
+const contentWindow = window as Window & {
+  [CONTENT_SCRIPT_GUARD]?: true;
+};
+if (contentWindow[CONTENT_SCRIPT_GUARD]) {
+  console.debug(
+    `[WebMCP] Content script already present in ${window.location.href}; skipping duplicate install`
+  );
+} else {
+  contentWindow[CONTENT_SCRIPT_GUARD] = true;
+
 console.debug(`[WebMCP] Content script injected in ${window.location.href}`);
 
 const WEBMCP_DISABLED_MESSAGE =
@@ -236,3 +256,5 @@ addToolEventListener('toolcancel', ({ toolName }) => {
 if (window === window.top) {
   chrome.runtime.sendMessage({ type: 'contentScriptReady' }).catch(() => {});
 }
+
+} // end CONTENT_SCRIPT_GUARD
