@@ -41,8 +41,7 @@ chrome.runtime.onMessage.addListener((message: ContentMessage, _sender, reply) =
   }
   try {
     if (action === 'LIST_TOOLS') {
-      debouncedListTools(modelContext, fromOrigins);
-      modelContext.ontoolchange = () => debouncedListTools(modelContext, fromOrigins);
+      observeTools(modelContext, fromOrigins);
     }
     if (action === 'EXECUTE_TOOL' && name) {
       console.debug(`[WebMCP] Execute tool "${name}" with ${JSON.stringify(inputArgs)} in ${window.location.href}`);
@@ -91,8 +90,7 @@ async function executeTool(
   const targetLoaded =
     targetFrame && new Promise((resolve) => targetFrame.addEventListener('load', resolve, { once: true }));
 
-  const tools = await modelContext.getTools();
-  const tool = tools.find((t) => t.name === name && getToolSource(t) === window);
+  const tool = await findFrameTool(modelContext, name);
   if (!tool) throw new Error(`Tool "${name}" is not available on this page.`);
 
   let result: unknown = await modelContext.executeTool(tool, inputArgs);
@@ -118,38 +116,94 @@ function toMessage(error: unknown): string {
   return String(message ?? error);
 }
 
-let listToolsTimeout: ReturnType<typeof setTimeout> | undefined;
+let activeToolSource: { source: ToolSource; controller: AbortController; originsKey: string } | undefined;
 
-function debouncedListTools(modelContext: WebMCP.ModelContext, fromOrigins: string[]): void {
-  clearTimeout(listToolsTimeout);
-  listToolsTimeout = setTimeout(() => listTools(modelContext, fromOrigins), 100);
+function getOrCreateToolSource(fromOrigins: string[] = []): ToolSource {
+  const originsKey = fromOrigins.join('\n');
+  if (activeToolSource?.originsKey === originsKey) {
+    return activeToolSource.source;
+  }
+  const controller = new AbortController();
+  const source = new ToolSource(window, { fromOrigins, signal: controller.signal });
+  if (activeToolSource) {
+    // Detach the handler before aborting, since aborting clears `tools` and
+    // fires a `change` event.
+    activeToolSource.source.onchange = null;
+    activeToolSource.controller.abort();
+  }
+  activeToolSource = { source, controller, originsKey };
+  return source;
 }
 
-async function listTools(modelContext: WebMCP.ModelContext, fromOrigins: string[]): Promise<void> {
-  const tools = [];
-  for (const tool of await modelContext.getTools({ fromOrigins })) {
-    const source = getToolSource(tool);
-    // The document that registered the tool stopped being fully active
-    // (e.g. it navigated away) after getTools() resolved, so it can no
-    // longer run.
-    if (!source) continue;
-    const frameId = source === window ? 0 : await getFrameId(source);
-    tools.push({
-      description: tool.description,
-      // A `Tool` reports a missing schema or annotations as null, where a
-      // `RegisteredTool` left them undefined. Both are normalized to undefined
-      // so the side panel sees the same message on every Chrome version.
-      inputSchema: tool.inputSchema ?? undefined,
-      outputSchema: tool.outputSchema ?? undefined,
-      readOnlyHint: tool.annotations?.readOnlyHint,
-      untrustedContentHint: tool.annotations?.untrustedContentHint,
-      consequentialHint: tool.annotations?.consequentialHint,
-      name: tool.name,
-      frameId,
-    });
+async function findFrameTool(modelContext: WebMCP.ModelContext, name: string): Promise<WebMCP.Tool | undefined> {
+  const find = (tools: readonly WebMCP.Tool[]) =>
+    tools.find((t) => t.name === name && getToolSource(t) === window);
+  if (!('ToolSource' in window)) {
+    // TODO: Remove the `getTools()` fallback once `ToolSource` reaches Chrome Stable.
+    return find(await modelContext.getTools());
   }
-  console.debug(`[WebMCP] Got ${tools.length} tools`, tools);
-  chrome.runtime.sendMessage({ tools, url: window.location.href });
+  if (activeToolSource) {
+    return find(activeToolSource.source.tools);
+  }
+  const source = getOrCreateToolSource();
+  // A newly constructed `ToolSource` starts empty until the browser delivers
+  // the frame's tools via a `change` event.
+  await new Promise<void>((resolve) => {
+    const onChange = () => {
+      clearTimeout(timeoutId);
+      resolve();
+    };
+    const timeoutId = setTimeout(() => {
+      source.removeEventListener('change', onChange);
+      resolve();
+    }, 1000);
+    source.addEventListener('change', onChange, { once: true });
+  });
+  return find(source.tools);
+}
+
+function observeTools(modelContext: WebMCP.ModelContext, fromOrigins: string[]): void {
+  if ('ToolSource' in window) {
+    const source = getOrCreateToolSource(fromOrigins);
+    source.onchange = () => listTools(source.tools);
+    listTools(source.tools);
+    return;
+  }
+  // TODO: Remove the `getTools()` fallback once `ToolSource` reaches Chrome Stable.
+  modelContext.ontoolchange = () => listTools(modelContext.getTools({ fromOrigins }));
+  listTools(modelContext.getTools({ fromOrigins }));
+}
+
+let listToolsTimeout: ReturnType<typeof setTimeout> | undefined;
+
+function listTools(rawTools: readonly WebMCP.Tool[] | Promise<readonly WebMCP.Tool[]>): void {
+  clearTimeout(listToolsTimeout);
+  listToolsTimeout = setTimeout(async () => {
+    const tools = [];
+    for (const tool of await rawTools) {
+      const source = getToolSource(tool);
+      // The document that registered the tool stopped being fully active
+      // (e.g. it navigated away) after the tools were read, so it can no
+      // longer run.
+      if (!source) continue;
+      const frameId = source === window ? 0 : await getFrameId(source);
+      tools.push({
+        description: tool.description,
+        // A `Tool` reports a missing schema or annotations as null, where a
+        // `RegisteredTool` left them undefined. Both are normalized to undefined
+        // so the side panel sees the same message on every Chrome version.
+        inputSchema: tool.inputSchema ?? undefined,
+        outputSchema: tool.outputSchema ?? undefined,
+        readOnlyHint: tool.annotations?.readOnlyHint,
+        untrustedContentHint: tool.annotations?.untrustedContentHint,
+        consequentialHint: tool.annotations?.consequentialHint,
+        name: tool.name,
+        frameId,
+      });
+    }
+    console.debug(`[WebMCP] Got ${tools.length} tools`, tools);
+    chrome.runtime.sendMessage({ tools, url: window.location.href });
+  }, 100);
 }
 
 /**

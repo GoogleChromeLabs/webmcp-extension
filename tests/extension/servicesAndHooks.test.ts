@@ -178,6 +178,7 @@ test('content script - EXECUTE_TOOL passes object inputArgs and replies with err
   setupTestChrome();
   const origWindow = globalThis.window;
   const origDocument = globalThis.document;
+  const origToolSource = globalThis.ToolSource;
 
   let messageListener: ((message: any, sender: any, reply: (res: any) => void) => void) | null = null;
   globalThis.chrome.runtime.onMessage.addListener = (cb: any) => {
@@ -206,6 +207,19 @@ test('content script - EXECUTE_TOOL passes object inputArgs and replies with err
   const forms = [makeForm('book_room', 'book_frame'), makeForm('cancel_room', 'cancel_frame')];
 
   const mockTool = { name: 'book_room', source: mockWindow };
+  globalThis.ToolSource = class extends EventTarget {
+    readonly source = mockWindow;
+    tools: readonly unknown[] = Object.freeze([]);
+    onchange = null;
+    constructor() {
+      super();
+      setTimeout(() => {
+        this.tools = Object.freeze([mockTool]);
+        this.dispatchEvent(new Event('change'));
+      }, 0);
+    }
+  } as unknown as typeof ToolSource;
+  (mockWindow as unknown as { ToolSource: typeof ToolSource }).ToolSource = globalThis.ToolSource;
   globalThis.document = {
     forms,
     getElementsByName: (name: string) => {
@@ -214,7 +228,6 @@ test('content script - EXECUTE_TOOL passes object inputArgs and replies with err
     },
     querySelector: () => null,
     modelContext: {
-      getTools: async () => [mockTool],
       executeTool: async (_tool: unknown, args: unknown) => {
         executedArgs.push(args);
         if (mode === 'error') {
@@ -274,6 +287,11 @@ test('content script - EXECUTE_TOOL passes object inputArgs and replies with err
   } finally {
     globalThis.window = origWindow;
     globalThis.document = origDocument;
+    if (origToolSource === undefined) {
+      delete (globalThis as { ToolSource?: unknown }).ToolSource;
+    } else {
+      globalThis.ToolSource = origToolSource;
+    }
   }
 });
 
