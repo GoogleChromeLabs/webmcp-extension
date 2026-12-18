@@ -57,7 +57,7 @@ test('toolEncoder - handles dynamic tool list transitions as page updates DOM to
   assert.equal(decls[2].name, '_0_nextPage');
 });
 
-test('executeTabTool recovers and fetches cross-document result when tool triggers navigation', async () => {
+test('executeTabTool recovers and waits for the new page when tool triggers navigation', async () => {
   const sentMessages: Array<{ message: unknown }> = [];
   const origChrome = globalThis.chrome;
 
@@ -71,9 +71,6 @@ test('executeTabTool recovers and fetches cross-document result when tool trigge
         if (msg.action === 'EXECUTE_TOOL') {
           // Simulate navigation closing the channel
           throw new Error('message channel is closed');
-        }
-        if (msg.action === 'GET_CROSS_DOCUMENT_SCRIPT_TOOL_RESULT') {
-          return { navigated: true, page: 'confirmation' };
         }
         return null;
       },
@@ -100,10 +97,9 @@ test('executeTabTool recovers and fetches cross-document result when tool trigge
 
   try {
     const result = await executeTabTool('navigate_to_checkout', {}, 0, 10);
-    assert.deepEqual(result, { navigated: true, page: 'confirmation' });
-    assert.equal(sentMessages.length, 2);
+    assert.equal(result, null);
+    assert.equal(sentMessages.length, 1);
     assert.equal((sentMessages[0].message as { action: string }).action, 'EXECUTE_TOOL');
-    assert.equal((sentMessages[1].message as { action: string }).action, 'GET_CROSS_DOCUMENT_SCRIPT_TOOL_RESULT');
   } finally {
     globalThis.chrome = origChrome;
   }

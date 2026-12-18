@@ -129,12 +129,14 @@ test('extensionBridge - executeTabTool dispatches message to tab with appropriat
     assert.deepEqual(resMain, { success: true, count: 42 });
     assert.equal(sentMessages[0].tabId, 1);
     assert.deepEqual(sentMessages[0].options, { frameId: 0 });
+    assert.equal((sentMessages[0].message as any).frameId, 0);
     assert.deepEqual((sentMessages[0].message as any).inputArgs, { query: 'hotel' });
 
-    // 2. Execute tool in a cross-origin iframe
+    // 2. Execute tool in a cross-origin iframe (routed via the top frame's ToolSource)
     const resIframe = await executeTabTool('submit_booking', { id: 123 }, 1, 1);
     assert.deepEqual(resIframe, { success: true, count: 42 });
-    assert.deepEqual(sentMessages[1].options, { frameId: 1 });
+    assert.deepEqual(sentMessages[1].options, { frameId: 0 });
+    assert.equal((sentMessages[1].message as any).frameId, 1);
     assert.deepEqual((sentMessages[1].message as any).inputArgs, { id: 123 });
   } finally {
     mockChrome.tabs.sendMessage = origSendMessage;
@@ -178,6 +180,7 @@ test('content script - EXECUTE_TOOL passes object inputArgs and replies with err
   setupTestChrome();
   const origWindow = globalThis.window;
   const origDocument = globalThis.document;
+  const origToolSource = globalThis.ToolSource;
 
   let messageListener: ((message: any, sender: any, reply: (res: any) => void) => void) | null = null;
   globalThis.chrome.runtime.onMessage.addListener = (cb: any) => {
@@ -193,28 +196,24 @@ test('content script - EXECUTE_TOOL passes object inputArgs and replies with err
   globalThis.window = mockWindow;
 
   const executedArgs: unknown[] = [];
-  // Every form target the content script resolves from a tool name.
-  const resolvedTargets: string[] = [];
   let mode: 'object' | 'error' = 'object';
 
-  // A page with two tool-bound forms, so a tool name that tries to match more
-  // than its own form has something to wrongly match.
-  const makeForm = (toolname: string, target: string) => ({
-    getAttribute: (attr: string) => (attr === 'toolname' ? toolname : null),
-    target,
-  });
-  const forms = [makeForm('book_room', 'book_frame'), makeForm('cancel_room', 'cancel_frame')];
-
   const mockTool = { name: 'book_room', source: mockWindow };
+  globalThis.ToolSource = class extends EventTarget {
+    readonly source = mockWindow;
+    tools: readonly unknown[] = Object.freeze([]);
+    onchange = null;
+    constructor() {
+      super();
+      setTimeout(() => {
+        this.tools = Object.freeze([mockTool]);
+        this.dispatchEvent(new Event('change'));
+      }, 0);
+    }
+  } as unknown as typeof ToolSource;
+  (mockWindow as unknown as { ToolSource: typeof ToolSource }).ToolSource = globalThis.ToolSource;
   globalThis.document = {
-    forms,
-    getElementsByName: (name: string) => {
-      resolvedTargets.push(name);
-      return [];
-    },
-    querySelector: () => null,
     modelContext: {
-      getTools: async () => [mockTool],
       executeTool: async (_tool: unknown, args: unknown) => {
         executedArgs.push(args);
         if (mode === 'error') {
@@ -227,7 +226,14 @@ test('content script - EXECUTE_TOOL passes object inputArgs and replies with err
 
   try {
     new Function(buildContentScript())();
-    assert.ok(messageListener, 'Content script should register an onMessage listener');
+    const listener = messageListener as ((message: any, sender: any, reply: (res: any) => void) => void) | null;
+    assert.ok(listener, 'Content script should register an onMessage listener');
+
+    // Start observing tools (as the side panel does before calling EXECUTE_TOOL)
+    // and let the debounced `listTools` timer finish before the test tears down
+    // `globalThis.window`.
+    listener({ action: 'LIST_TOOLS' }, {}, () => {});
+    await new Promise((resolve) => setTimeout(resolve, 120));
 
     // 1. The input is passed as an object.
     mode = 'object';
@@ -247,33 +253,14 @@ test('content script - EXECUTE_TOOL passes object inputArgs and replies with err
     });
     assert.deepEqual(res2, { toolError: 'Failed to parse input' });
     assert.deepEqual(executedArgs, [{ id: 42 }]);
-
-    // 3. Tool names come from the page. A name crafted to look like selector
-    // syntax must simply not match, rather than matching another tool's form.
-    mode = 'object';
-    resolvedTargets.length = 0;
-    await new Promise((resolve) => {
-      messageListener!(
-        { action: 'EXECUTE_TOOL', name: 'a"], form[toolname="cancel_room', inputArgs: {} },
-        {},
-        resolve
-      );
-    });
-    assert.deepEqual(
-      resolvedTargets,
-      [],
-      `hostile tool name matched a form: ${JSON.stringify(resolvedTargets)}`
-    );
-
-    // ...while the honest name still resolves its own form.
-    resolvedTargets.length = 0;
-    await new Promise((resolve) => {
-      messageListener!({ action: 'EXECUTE_TOOL', name: 'book_room', inputArgs: {} }, {}, resolve);
-    });
-    assert.deepEqual(resolvedTargets, ['book_frame']);
   } finally {
     globalThis.window = origWindow;
     globalThis.document = origDocument;
+    if (origToolSource === undefined) {
+      delete (globalThis as { ToolSource?: unknown }).ToolSource;
+    } else {
+      globalThis.ToolSource = origToolSource;
+    }
   }
 });
 

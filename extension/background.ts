@@ -19,7 +19,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   for (const { id: tabId } of tabs) {
     if (tabId === undefined) continue;
     chrome.scripting
-      .executeScript({ target: { tabId, allFrames: true }, files: ['content.js'] })
+      .executeScript({ target: { tabId }, files: ['content.js'] })
       // Pages the extension may not script, e.g. chrome:// and the Web Store.
       .catch(() => {});
   }
@@ -46,19 +46,12 @@ async function updateBadge(tabId: number): Promise<void> {
 }
 
 interface RuntimeMessage {
-  action?: string;
   tools?: unknown[];
 }
 
-chrome.runtime.onMessage.addListener(
-  ({ action, tools }: RuntimeMessage, { tab, frameId }, sendResponse) => {
-    if (action === 'GET_FRAME_ID') {
-      sendResponse(frameId || 0);
-      return;
-    }
-    if (tools !== undefined && tab?.id) {
-      const text = tools.length ? `${tools.length}` : '';
-      chrome.action.setBadgeText({ text, tabId: tab.id });
-    }
+chrome.runtime.onMessage.addListener(({ tools }: RuntimeMessage, { tab }) => {
+  if (tools !== undefined && tab?.id) {
+    const text = tools.length ? `${tools.length}` : '';
+    chrome.action.setBadgeText({ text, tabId: tab.id });
   }
-);
+});

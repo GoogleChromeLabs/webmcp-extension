@@ -5,7 +5,7 @@
 
 /**
  * The distinct origins of every frame in a tab, so the content script can ask
- * `document.modelContext.getTools()` for tools from cross-origin iframes too.
+ * `ToolSource` for tools from cross-origin iframes too.
  * Frames without an origin (about:blank, data: URLs) are left out.
  *
  * Used by both the service worker and the side panel.

@@ -159,8 +159,8 @@ export async function executeTabTool(
     try {
       reply = await chromeApi.tabs.sendMessage(
         targetTabId,
-        { action: 'EXECUTE_TOOL', name, inputArgs },
-        { frameId },
+        { action: 'EXECUTE_TOOL', name, inputArgs, frameId },
+        { frameId: 0 },
       );
     } catch (err: unknown) {
       const error = err as { message?: string };
@@ -172,8 +172,8 @@ export async function executeTabTool(
     if (typeof toolError === 'string') throw new ToolError(toolError);
     if (reply !== null) return reply;
 
-    // A navigation was triggered. The result will be on the next document,
-    // which may live in a new tab if the tool opened one.
+    // A navigation was triggered (possibly in a new tab). Wait for the next
+    // document and its tools to settle before continuing the turn.
     await raceWithTimeout(contentScriptReadyPromise, 2000);
     if (targetTabId !== tabId) {
       options.onTabChanged?.(targetTabId);
@@ -182,13 +182,7 @@ export async function executeTabTool(
     await raceWithTimeout(toolsPromise, 2000);
 
     await waitForPageLoad(targetTabId);
-
-    return await chromeApi.tabs.sendMessage(
-      targetTabId,
-      { action: 'GET_CROSS_DOCUMENT_SCRIPT_TOOL_RESULT' },
-      // The original frameId only makes sense in the original tab.
-      { frameId: targetTabId === tabId ? frameId : 0 },
-    );
+    return null;
   } finally {
     chromeApi.runtime.onMessage.removeListener(listener);
   }
