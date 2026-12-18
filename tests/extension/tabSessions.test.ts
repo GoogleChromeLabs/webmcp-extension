@@ -420,9 +420,9 @@ test('a tool that opens its own tab moves the work there, not the conversation',
     tab1.setUserPrompt('Book it');
     await tab1.handleSendPrompt();
 
-    // The result was collected from the tab the tool opened...
-    const collected = sent.find(({ message }) => message.action === 'GET_CROSS_DOCUMENT_SCRIPT_TOOL_RESULT');
-    assert.equal(collected?.tabId, 7);
+    // Tools were requested from the tab the tool opened...
+    const listed = sent.find(({ message }) => message.action === 'LIST_TOOLS');
+    assert.equal(listed?.tabId, 7);
     // ...and the turn went on with that page's tools.
     const declared = (backend.requests[1].tools as Array<{ name: string }>).map((tool) => tool.name);
     assert.deepEqual(declared, ['_0_confirm_booking']);

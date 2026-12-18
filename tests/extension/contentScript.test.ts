@@ -210,7 +210,7 @@ function loadContentScript(tools: FakeToolInit[], href: string, options: LoadOpt
   vm.runInContext(CONTENT_SCRIPT, sandbox, { filename: 'content.js' });
 
   assert.ok(listener, 'content script should register a chrome.runtime.onMessage listener');
-  return { sent, listener: listener!, toolSources, modelContext, toFakeTools };
+  return { sent, listener: listener!, toolSources, modelContext, toFakeTools, win };
 }
 
 /** Waits for the debounced `listTools` call to publish its message. */
@@ -417,33 +417,76 @@ test('content script falls back to document.modelContext.getTools when ToolSourc
   assert.deepEqual(tools.map((tool) => tool.name), ['fallback_tool']);
 });
 
-test('content script EXECUTE_TOOL waits for ToolSource change when tools arrive asynchronously', async () => {
-  const executed: Array<{ name: string; inputArgs: unknown }> = [];
-  const { listener, toolSources, toFakeTools } = loadContentScript(
-    [],
-    'https://embed.example/',
+test('content script executes both top-frame and iframe tools from the top frame ToolSource', async () => {
+  const executed: Array<{ name: string; source: unknown; inputArgs: unknown }> = [];
+  const iframeWindow = {};
+
+  const { sent, listener, win } = loadContentScript(
+    [
+      { name: 'search', description: 'Top-frame search.' },
+      { name: 'search', description: 'Iframe search.', source: iframeWindow },
+    ],
+    'https://shop.example/',
     {
-      initialToolSourceTools: [],
       executeTool: async (tool, inputArgs) => {
-        executed.push({ name: (tool as { name: string }).name, inputArgs });
-        return 'done';
+        const t = tool as { name: string; source: unknown };
+        executed.push({ name: t.name, source: t.source, inputArgs });
+        return t.source === iframeWindow ? 'iframe-result' : 'top-result';
       },
     },
   );
 
-  const replyPromise = new Promise<unknown>((resolve) => {
-    listener({ action: 'EXECUTE_TOOL', name: 'iframe_tool', inputArgs: { q: 'hi' } }, {}, resolve);
+  listener({ action: 'LIST_TOOLS', fromOrigins: ['https://shop.example', 'https://embed.example'] }, {}, () => {});
+  const listed = await waitForTools(sent, 1);
+  const tools = JSON.parse(JSON.stringify(listed.tools)) as Array<Record<string, unknown>>;
+  assert.deepEqual(tools.map((t) => t.frameId), [0, 1]);
+
+  const iframeReply = await new Promise<unknown>((resolve) => {
+    listener({ action: 'EXECUTE_TOOL', name: 'search', frameId: 1, inputArgs: { q: 'hi' } }, {}, resolve);
+  });
+  assert.equal(iframeReply, 'iframe-result');
+
+  const topReply = await new Promise<unknown>((resolve) => {
+    listener({ action: 'EXECUTE_TOOL', name: 'search', frameId: 0, inputArgs: { q: 'bye' } }, {}, resolve);
+  });
+  assert.equal(topReply, 'top-result');
+
+  assert.deepEqual(executed, [
+    { name: 'search', source: iframeWindow, inputArgs: { q: 'hi' } },
+    { name: 'search', source: win, inputArgs: { q: 'bye' } },
+  ]);
+});
+
+test('content script EXECUTE_TOOL waits for ToolSource initial snapshot across concurrent calls and source replacement', async () => {
+  const executed: Array<{ name: string; inputArgs: unknown }> = [];
+  const { listener } = loadContentScript(
+    [{ name: 'inspect_cart', description: 'Inspects the cart.' }],
+    'https://shop.example/',
+    {
+      executeTool: async (tool, inputArgs) => {
+        executed.push({ name: (tool as { name: string }).name, inputArgs });
+        return 'ok';
+      },
+    },
+  );
+
+  // LIST_TOOLS followed immediately by two concurrent EXECUTE_TOOL calls before
+  // FakeToolSource's initial `change` task fires.
+  listener({ action: 'LIST_TOOLS', fromOrigins: ['https://shop.example'] }, {}, () => {});
+  const exec1 = new Promise<unknown>((resolve) => {
+    listener({ action: 'EXECUTE_TOOL', name: 'inspect_cart', frameId: 0, inputArgs: { n: 1 } }, {}, resolve);
+  });
+  const exec2 = new Promise<unknown>((resolve) => {
+    listener({ action: 'EXECUTE_TOOL', name: 'inspect_cart', frameId: 0, inputArgs: { n: 2 } }, {}, resolve);
   });
 
-  // Simulate the browser delivering the frame's tools asynchronously.
-  assert.equal(toolSources.length, 1);
-  setTimeout(() => {
-    toolSources[0].instance.setTools(toFakeTools([
-      { name: 'iframe_tool', description: 'Runs in an iframe.' },
-    ]));
-  }, 20);
+  // Replace the ToolSource with new fromOrigins before the first change fires;
+  // both in-flight calls should follow the replacement and succeed.
+  listener({ action: 'LIST_TOOLS', fromOrigins: ['https://shop.example', 'https://embed.example'] }, {}, () => {});
 
-  const reply = await replyPromise;
-  assert.equal(reply, 'done');
-  assert.deepEqual(executed, [{ name: 'iframe_tool', inputArgs: { q: 'hi' } }]);
+  assert.deepEqual(await Promise.all([exec1, exec2]), ['ok', 'ok']);
+  assert.deepEqual(executed, [
+    { name: 'inspect_cart', inputArgs: { n: 1 } },
+    { name: 'inspect_cart', inputArgs: { n: 2 } },
+  ]);
 });

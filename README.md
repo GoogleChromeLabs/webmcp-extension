@@ -251,7 +251,7 @@ webmcp-extension/
 │   ├── manifest.json  # Manifest V3, copied into dist/ as is
 │   ├── icons/         # Copied into dist/ as is
 │   ├── background.ts  # Service worker: tab tracking, tool count badge
-│   ├── content.ts     # Content script: talks to document.modelContext on the page
+│   ├── content.ts     # Content script: observes tools with ToolSource and executes them via document.modelContext
 │   ├── frameOrigins.ts # Lists the origins of a tab's frames
 │   └── sidepanel/     # React side panel
 │       ├── index.html
