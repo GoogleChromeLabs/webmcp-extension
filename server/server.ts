@@ -12,7 +12,7 @@ import { randomUUID, randomBytes } from 'node:crypto';
 import { streamText } from 'ai';
 import type { ModelMessage } from 'ai';
 
-import { buildSystemInstruction } from '../shared/systemPrompt.ts';
+import { buildSystemInstruction, formatToday } from '../shared/systemPrompt.ts';
 import { describeModel, loadProviders } from './providers.ts';
 import { appendTurnMessages, buildTools, hasPendingToolCalls } from './tools.ts';
 import type { ToolDeclaration, ToolResponse } from './tools.ts';
@@ -56,6 +56,36 @@ const MAX_CHAT_SESSIONS = 100;
  * the least recently used chat, the one to evict.
  */
 const chatSessions = new Map<string, ModelMessage[]>();
+
+/**
+ * What has to stay the same for a whole chat. Newer Claude models tie their
+ * thinking to the exact system prompt and tools it was produced with, and
+ * reject a turn that sends it back with others.
+ */
+interface ChatContext {
+  /** Built once, so that midnight does not change it. */
+  system: string;
+  /** The date the model was last told. */
+  today: string;
+  /** Set once the chat holds thinking that no longer matches, see `isStaleThinkingError`. */
+  dropStaleThinking: boolean;
+}
+const chatContexts = new Map<string, ChatContext>();
+
+function forgetChat(chatId: string): void {
+  chatSessions.delete(chatId);
+  chatContexts.delete(chatId);
+}
+
+/**
+ * Whether Claude rejected thinking from an earlier turn because what came
+ * before it changed. The tools do, whenever the user moves to another page.
+ * The API has no error code for this, only the message.
+ */
+function isStaleThinkingError(error: unknown): boolean {
+  return error instanceof Error && error.message.includes('The block is bound to a different conversation');
+}
+
 const logs: Array<Record<string, unknown>> = [];
 /** Open log dashboard streams. */
 const logClients = new Set<http.ServerResponse>();
@@ -348,9 +378,10 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/chat/reset' && req.method === 'POST') {
       const { chatId } = await parseJsonBody(req);
       if (chatId) {
-        chatSessions.delete(chatId);
+        forgetChat(chatId);
       } else {
         chatSessions.clear();
+        chatContexts.clear();
       }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: true }));
@@ -410,12 +441,26 @@ const server = http.createServer(async (req, res) => {
       if (!baseHistory) {
         if (chatSessions.size >= MAX_CHAT_SESSIONS) {
           const oldestKey = chatSessions.keys().next().value;
-          if (oldestKey !== undefined) chatSessions.delete(oldestKey);
+          if (oldestKey !== undefined) forgetChat(oldestKey);
         }
         baseHistory = [];
       }
 
-      const nextHistory = appendTurnMessages(baseHistory, { message, toolResponses });
+      const today = formatToday();
+      const context = chatContexts.get(currentChatId) ?? {
+        system: buildSystemInstruction(SPOTLIGHTING),
+        today,
+        dropStaleThinking: false,
+      };
+      chatContexts.set(currentChatId, context);
+      // The system prompt keeps the date the chat started on, so a new one is
+      // told with the user's message.
+      const tellDate = typeof message === 'string' && context.today !== today;
+
+      const nextHistory = appendTurnMessages(baseHistory, {
+        message: tellDate ? `${message}\n\n(Today's date is now: ${today})` : message,
+        toolResponses,
+      });
       chatSessions.delete(currentChatId);
       chatSessions.set(currentChatId, nextHistory);
 
@@ -437,13 +482,18 @@ const server = http.createServer(async (req, res) => {
       res.socket?.setNoDelay(true);
 
       let fullText = '';
-      try {
+      const streamTurn = async () => {
         const result = streamText({
           model: languageModel,
-          system: buildSystemInstruction(SPOTLIGHTING),
+          system: context.system,
           messages: nextHistory,
           tools: buildTools(tools),
           abortSignal: clientGone.signal,
+          ...(context.dropStaleThinking && {
+            providerOptions: {
+              anthropic: { thinking: { type: 'adaptive', blockBinding: { prefixMismatchBehavior: 'drop_block' } } },
+            },
+          }),
         });
 
         for await (const part of result.fullStream) {
@@ -455,8 +505,17 @@ const server = http.createServer(async (req, res) => {
             throw part.error;
           }
         }
+        return Promise.all([result.response, result.toolCalls]);
+      };
 
-        const [response, rawToolCalls] = await Promise.all([result.response, result.toolCalls]);
+      try {
+        const [response, rawToolCalls] = await streamTurn().catch((error: unknown) => {
+          if (context.dropStaleThinking || fullText || !isStaleThinkingError(error)) throw error;
+          // The history keeps the old thinking, so later turns need this too.
+          console.log('  Tools changed since earlier turns: retrying without the thinking tied to them.');
+          context.dropStaleThinking = true;
+          return streamTurn();
+        });
         const functionCalls = rawToolCalls.map((call) => ({
           id: call.toolCallId,
           name: call.toolName,
@@ -466,6 +525,7 @@ const server = http.createServer(async (req, res) => {
         if (!clientGone.signal.aborted && chatSessions.get(currentChatId) === nextHistory) {
           chatSessions.delete(currentChatId);
           chatSessions.set(currentChatId, [...nextHistory, ...response.messages]);
+          if (tellDate) context.today = today;
         }
 
         const finalPayload = {
@@ -491,8 +551,9 @@ const server = http.createServer(async (req, res) => {
               ...nextHistory,
               { role: 'assistant', content: [{ type: 'text', text: partial }] },
             ]);
+            if (tellDate) context.today = today;
           } else if (baseHistory.length === 0) {
-            chatSessions.delete(currentChatId);
+            forgetChat(currentChatId);
           } else {
             chatSessions.set(currentChatId, baseHistory);
           }
